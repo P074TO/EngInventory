@@ -1,0 +1,27 @@
+# Local Python environment and caches
+/.venv/
+__pycache__/
+*.py[cod]
+/.pytest_cache/
+/.ruff_cache/
+/.mypy_cache/
+/.coverage
+/htmlcov/
+
+# Local credentials and OS files
+/.env
+/.env.*
+!/.env.example
+.DS_Store
+Thumbs.db
+
+# Local inventory database and SQLite sidecar files
+inventory.db
+inventory.db-journal
+inventory.db-wal
+inventory.db-shm
+
+# Generated app and installer output
+/dist/
+/build/EngInventory/
+/build/Output/
