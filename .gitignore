@@ -20,6 +20,7 @@ inventory.db
 inventory.db-journal
 inventory.db-wal
 inventory.db-shm
+:memory
 
 # Generated app and installer output
 /dist/
