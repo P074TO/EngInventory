@@ -1,0 +1,28 @@
+-- Stores equipment specifications, stock counts, and storage locations.
+CREATE TABLE IF NOT EXISTS items (
+  item_id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL 
+    CHECK (length(trim(name)) > 0),
+  category TEXT NOT NULL 
+    CHECK (length(trim(category)) > 0),
+  manufacturer TEXT NOT NULL 
+    CHECK (length(trim(manufacturer)) > 0),
+  model TEXT NOT NULL 
+    CHECK (length(trim(model)) > 0),
+  serial_no TEXT NOT NULL UNIQUE 
+    CHECK (length(trim(serial_no)) > 0),
+	-- Zero means out of stock. The item stays visible in the catalog.
+  quantity INTEGER NOT NULL
+    CHECK (typeof(quantity) = 'integer' AND quantity >= 0),
+  condition TEXT NOT NULL 
+    CHECK (condition IN ('Good', 'Damaged', 'Lost')),
+  storage_location TEXT NOT NULL 
+    CHECK (length(trim(storage_location)) > 0),
+	-- The app validates the acquisition date and supplies it in YYYY-MM-DD format.
+  date_acquired TEXT NOT NULL,
+  -- Store timestamps in UTC and display them in Philippine time.
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Set updated_at explicitly when editing an item.
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
