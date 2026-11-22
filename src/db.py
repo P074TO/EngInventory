@@ -108,3 +108,22 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
         connection.commit()
 
     return item_id
+
+
+def list_items(db_path: Path) -> list[sqlite3.Row]:
+    """
+    Return saved items for display in the inventory table.
+
+    Fetching n items takes O(n) time and O(n) space.
+    """
+    select_sql = """
+        SELECT item_id, name, quantity, condition,
+        storage_location
+        FROM items
+    """
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        cursor.execute(select_sql)
+        return cursor.fetchall()
