@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtWidgets, QtGui
 
 from .db import ItemDraft, init_db, list_items, add_item
 
@@ -107,6 +107,56 @@ def main() -> int:
         condition_input = QtWidgets.QComboBox()
         condition_input.addItems(["Good", "Damaged", "Lost"])
         layout.addRow("Condition", condition_input)
+
+        choose_photo_button = QtWidgets.QPushButton("Choose Photo")
+        layout.addRow("Photo", choose_photo_button)
+        photo_status_label = QtWidgets.QLabel("No photo selected")
+        layout.addRow(photo_status_label)
+        photo_preview = QtWidgets.QLabel()
+        layout.addRow(photo_preview)
+
+        selected_photo: Path | None = None
+
+        def choose_photo() -> None:
+            nonlocal selected_photo
+
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+                dialog,
+                "Choose equipment photo",
+                "",
+                "Images (*.jpg *.jpeg *.png)",
+            )
+            if filename:
+                try:
+                    file_size = Path(filename).stat().st_size
+                    # The 2 MB limit applies to the selected file.
+                    if file_size > 2000000:
+                        QtWidgets.QMessageBox.warning(
+                            dialog, "Photo", "Photo must be 2MB or smaller"
+                        )
+                        return
+                except OSError:
+                    QtWidgets.QMessageBox.warning(
+                        dialog, "Photo", "Could not read this file"
+                    )
+                    return
+
+                pixmap = QtGui.QPixmap(filename)
+                if pixmap.isNull():
+                    QtWidgets.QMessageBox.warning(
+                        dialog, "Photo", "Could not open this image"
+                    )
+                    return
+
+                preview_pixmap = pixmap.scaled(
+                    200, 120, QtCore.Qt.AspectRatioMode.KeepAspectRatio
+                )
+                photo_preview.setPixmap(preview_pixmap)
+                photo_status_label.setText(Path(filename).name)
+
+                selected_photo = Path(filename)
+
+        choose_photo_button.clicked.connect(choose_photo)
 
         date_acquired_input = QtWidgets.QDateEdit()
         date_acquired_input.setDate(QtCore.QDate.currentDate())
