@@ -1,15 +1,20 @@
 """SQLiite setup and inventory item storage."""
 
-import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
+import sqlite3
+from uuid import uuid4
+import shutil
+import uuid
 
 
 @dataclass
 class ItemDraft:
-    """Hold the input fields for a new inventory item."""
+    """
+    Hold item details and an optional source path for a photo.
+    """
 
     name: str
     category: str
@@ -20,6 +25,7 @@ class ItemDraft:
     storage_location: str
     quantity: int
     date_acquired: date
+    photo_path: Path | None = None
 
 
 def init_db(db_path: Path) -> None:
@@ -50,11 +56,14 @@ def init_db(db_path: Path) -> None:
 
 def add_item(db_path: Path, draft: ItemDraft) -> int:
     """
-    Validate and save an inventory item, then return its generated ID.
+    Save an inventory item and return its generated ID.
 
-    Raise ValueError for invalid fields or a duplicate serial number.
-    Validation is linear in the length of the input text. With bounded field
-    lengths, the indexed SQLite insert takes O(log n) time for n stored items.
+    If a photo is supplied, copy it and store its filename. Remove the
+    new copy if the save fails. Raise ValueError for invalid fields or
+    a duplicate serial number.
+
+    Validation is linear in the input text length. For bounded field
+    lengths, database work takes O(log n) time for n items.
     """
     quantity = draft.quantity
 
@@ -105,16 +114,41 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
         ON CONFLICT (serial_no) DO NOTHING
     """
 
+    created_image_path: Path | None = None
+
     with closing(sqlite3.connect(db_path)) as connection:
-        cursor = connection.execute(insert_sql, values)
-        row_count = cursor.rowcount
-        # A duplicate serial skips this insert, so rowcount is zero.
-        if row_count == 0:
-            raise ValueError("An item with this serial number already exists.")
-        item_id = cursor.lastrowid
-        if item_id is None:
-            raise RuntimeError("SQLite did not return a new item ID")
-        connection.commit()
+        try:
+            cursor = connection.execute(insert_sql, values)
+            row_count = cursor.rowcount
+            # A duplicate serial skips this insert, so rowcount is zero.
+            if row_count == 0:
+                raise ValueError(
+                    "An item with this serial number already exists."
+                )
+            item_id = cursor.lastrowid
+            if item_id is None:
+                raise RuntimeError("SQLite did not return a new item ID")
+            if draft.photo_path:
+                images_dir = db_path.parent / "images"
+                image_filename = f"{item_id}_{uuid4().hex[:8]}{draft.photo_path.suffix.lower()}"
+                image_path = images_dir / image_filename
+                images_dir.mkdir(parents=True, exist_ok=True)
+                with (
+                    open(draft.photo_path, "rb") as src,
+                    open(image_path, "xb") as dst,
+                ):
+                    # Track this file only after exclusive creation.
+                    created_image_path = image_path
+                    shutil.copyfileobj(src, dst)
+                connection.execute(
+                    "UPDATE items SET image_filename = ? WHERE item_id = ?",
+                    (image_filename, item_id),
+                )
+            connection.commit()
+        except Exception:
+            if created_image_path:
+                created_image_path.unlink(missing_ok=True)
+            raise
 
     return item_id
 
