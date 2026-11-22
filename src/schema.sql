@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS items (
   -- Store timestamps in UTC and display them in Philippine time.
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   -- Set updated_at explicitly when editing an item.
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Store only the saved filename. NULL means no photo is attached.
+  image_filename TEXT NULL
 );
 

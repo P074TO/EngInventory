@@ -37,6 +37,15 @@ def init_db(db_path: Path) -> None:
 
     with closing(sqlite3.connect(db_path)) as connection:
         connection.executescript(schema_sql)
+        # Keep two app launches from racing to add the photo column.
+        connection.execute("BEGIN IMMEDIATE")
+        column_rows = connection.execute("PRAGMA table_info(items)").fetchall()
+        column_names = [row[1] for row in column_rows]
+        if "image_filename" not in column_names:
+            connection.execute(
+                "ALTER TABLE items ADD COLUMN image_filename TEXT"
+            )
+        connection.commit()
 
 
 def add_item(db_path: Path, draft: ItemDraft) -> int:
