@@ -187,10 +187,17 @@ def main() -> int:
                 quantity=quantity_input.value(),
                 condition=condition_input.currentText(),
                 date_acquired=acquired,
+                photo_path=selected_photo,
             )
 
             try:
                 add_item(db_path, draft)
+            except OSError:
+                QtWidgets.QMessageBox.warning(
+                    dialog,
+                    "Photo",
+                    "Could not save the selected photo. Please try again.",
+                )
             except ValueError as error:
                 QtWidgets.QMessageBox.warning(
                     dialog, "Check item details", str(error)
