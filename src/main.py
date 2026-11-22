@@ -1,12 +1,13 @@
 """Launch the EngInventory desktop application."""
 
+from datetime import date
 import os
-import sys
 from pathlib import Path
+import sys
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
-from .db import init_db, list_items
+from .db import ItemDraft, init_db, list_items, add_item
 
 
 def main() -> int:
@@ -31,14 +32,15 @@ def main() -> int:
     db_path = data_root / "EngInventory" / "inventory.db"
 
     init_db(db_path)
-    items = list_items(db_path)
 
     window = QtWidgets.QWidget()
 
     window.setWindowTitle("EngInventory")
     window.resize(760, 440)
 
-    table = QtWidgets.QTableWidget(len(items), 5)
+    add_item_button = QtWidgets.QPushButton("Add Item")
+
+    table = QtWidgets.QTableWidget()
     # Keep the table read only so edits cannot bypass SQLite validation.
     table.setEditTriggers(
         QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
@@ -54,18 +56,107 @@ def main() -> int:
         "storage_location",
     ]
 
+    table.setColumnCount(len(headers))
     table.setHorizontalHeaderLabels(headers)
-    for row_index, item in enumerate(items):
-        for column_index, field_name in enumerate(field_names):
-            table.setItem(
-                row_index,
-                column_index,
-                QtWidgets.QTableWidgetItem(str(item[field_name])),
-            )
 
     layout = QtWidgets.QVBoxLayout(window)
+    layout.addWidget(add_item_button)
     layout.addWidget(table)
 
+    def refresh_items() -> None:
+        items = list_items(db_path)
+        table.setRowCount(len(items))
+
+        for row_index, item in enumerate(items):
+            for column_index, field_name in enumerate(field_names):
+                table.setItem(
+                    row_index,
+                    column_index,
+                    QtWidgets.QTableWidgetItem(str(item[field_name])),
+                )
+
+    def open_add_item_dialog() -> None:
+        dialog = QtWidgets.QDialog(window)
+        dialog.setWindowTitle("Add Item")
+
+        layout = QtWidgets.QFormLayout(dialog)
+
+        name_input = QtWidgets.QLineEdit()
+        layout.addRow("Name", name_input)
+
+        category_input = QtWidgets.QLineEdit()
+        layout.addRow("Category", category_input)
+
+        manufacturer_input = QtWidgets.QLineEdit()
+        layout.addRow("Manufacturer", manufacturer_input)
+
+        model_input = QtWidgets.QLineEdit()
+        layout.addRow("Model", model_input)
+
+        serial_no_input = QtWidgets.QLineEdit()
+        layout.addRow("Serial number", serial_no_input)
+
+        storage_location_input = QtWidgets.QLineEdit()
+        layout.addRow("Storage location", storage_location_input)
+
+        quantity_input = QtWidgets.QSpinBox()
+        quantity_input.setRange(0, 2147483647)
+        quantity_input.setValue(1)
+        layout.addRow("Quantity", quantity_input)
+
+        condition_input = QtWidgets.QComboBox()
+        condition_input.addItems(["Good", "Damaged", "Lost"])
+        layout.addRow("Condition", condition_input)
+
+        date_acquired_input = QtWidgets.QDateEdit()
+        date_acquired_input.setDate(QtCore.QDate.currentDate())
+        date_acquired_input.setCalendarPopup(True)
+        date_acquired_input.setDisplayFormat("yyyy-MM-dd")
+        layout.addRow("Date Acquired", date_acquired_input)
+
+        buttons = (
+            QtWidgets.QDialogButtonBox.StandardButton.Save
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        button_box = QtWidgets.QDialogButtonBox(buttons)
+        layout.addRow(button_box)
+        button_box.rejected.connect(dialog.reject)
+
+        def save_item() -> None:
+            # Read the date on Save to capture the user's current choice.
+            selected = date_acquired_input.date()
+            acquired = date(selected.year(), selected.month(), selected.day())
+
+            draft = ItemDraft(
+                name=name_input.text(),
+                category=category_input.text(),
+                manufacturer=manufacturer_input.text(),
+                model=model_input.text(),
+                serial_no=serial_no_input.text(),
+                storage_location=storage_location_input.text(),
+                quantity=quantity_input.value(),
+                condition=condition_input.currentText(),
+                date_acquired=acquired,
+            )
+
+            try:
+                add_item(db_path, draft)
+            except ValueError as error:
+                QtWidgets.QMessageBox.warning(
+                    dialog, "Check item details", str(error)
+                )
+            else:
+                dialog.accept()
+
+        button_box.accepted.connect(save_item)
+
+        # The dialog is accepted after SQLite commits the new item
+        if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            refresh_items()
+
+    add_item_button.clicked.connect(open_add_item_dialog)
+
+    refresh_items()
     window.show()
 
     return app.exec()
