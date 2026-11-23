@@ -9,7 +9,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .db import (
     ItemDraft,
+    LoanDraft,
     add_item,
+    borrow_item,
     get_item,
     init_db,
     list_items,
@@ -118,6 +120,77 @@ def main() -> int:
                         480, 320, QtCore.Qt.AspectRatioMode.KeepAspectRatio
                     )
                     photo_label.setPixmap(detail_pixmap)
+
+            borrow_button = QtWidgets.QPushButton("Borrow")
+            details_layout.addWidget(borrow_button)
+
+            def open_borrow_dialog() -> None:
+                """Open the borrow form for the selected item."""
+                borrow_dialog = QtWidgets.QDialog(dialog)
+                borrow_dialog.setWindowTitle(f"Borrow · {name}")
+
+                borrow_dialog_layout = QtWidgets.QFormLayout(borrow_dialog)
+
+                borrower_id_input = QtWidgets.QLineEdit()
+                borrow_dialog_layout.addRow("Borrower ID", borrower_id_input)
+
+                borrower_name_input = QtWidgets.QLineEdit()
+                borrow_dialog_layout.addRow(
+                    "Borrower Name", borrower_name_input
+                )
+
+                borrower_role_input = QtWidgets.QComboBox()
+                borrower_role_input.addItems(["Faculty", "Student"])
+                borrow_dialog_layout.addRow(
+                    "Borrower Role", borrower_role_input
+                )
+
+                purpose_input = QtWidgets.QLineEdit()
+                borrow_dialog_layout.addRow("Purpose", purpose_input)
+
+                due_date_input = QtWidgets.QDateEdit()
+                due_date_input.setDate(QtCore.QDate.currentDate())
+                due_date_input.setCalendarPopup(True)
+                due_date_input.setDisplayFormat("yyyy-MM-dd")
+                borrow_dialog_layout.addRow("Due Date", due_date_input)
+
+                buttons = (
+                    QtWidgets.QDialogButtonBox.StandardButton.Save
+                    | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+                )
+                button_box = QtWidgets.QDialogButtonBox(buttons)
+                borrow_dialog_layout.addRow(button_box)
+                button_box.rejected.connect(borrow_dialog.reject)
+
+                def save_borrow() -> None:
+                    """Save the loan or show why it was rejected."""
+                    selected = due_date_input.date()
+                    due = date(
+                        selected.year(), selected.month(), selected.day()
+                    )
+                    draft = LoanDraft(
+                        item_id=item_id,
+                        borrower_id=borrower_id_input.text(),
+                        borrower_name=borrower_name_input.text(),
+                        borrower_role=borrower_role_input.currentText(),
+                        purpose=purpose_input.text(),
+                        due_date=due,
+                    )
+
+                    try:
+                        borrow_item(db_path, draft)
+                    except ValueError as error:
+                        QtWidgets.QMessageBox.warning(
+                            borrow_dialog, "Could not borrow", str(error)
+                        )
+                    else:
+                        borrow_dialog.accept()
+
+                button_box.accepted.connect(save_borrow)
+                borrow_dialog.exec()
+
+            borrow_button.clicked.connect(open_borrow_dialog)
+
             dialog.exec()
 
     table.cellDoubleClicked.connect(open_item_details)
