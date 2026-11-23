@@ -1,13 +1,19 @@
 """Launch the EngInventory desktop application."""
 
-from datetime import date
 import os
-from pathlib import Path
 import sys
+from datetime import date
+from pathlib import Path
 
-from PySide6 import QtCore, QtWidgets, QtGui
+from PySide6 import QtCore, QtGui, QtWidgets
 
-from .db import ItemDraft, init_db, list_items, add_item, get_item
+from .db import (
+    ItemDraft,
+    add_item,
+    get_item,
+    init_db,
+    list_items,
+)
 from .photos import get_thumbnail_path
 
 
