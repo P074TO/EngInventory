@@ -8,6 +8,7 @@ import sys
 from PySide6 import QtCore, QtWidgets, QtGui
 
 from .db import ItemDraft, init_db, list_items, add_item
+from .photos import get_thumbnail_path
 
 
 def main() -> int:
@@ -15,7 +16,8 @@ def main() -> int:
     Open the inventory window and return the Qt exit code.
 
     Populating the inventory table takes O(n) time and space
-    for n items with bounded-field lengths.
+    for n items with bounded-field lengths, plus the cost
+    of generating thumbnails.
     """
     app = QtWidgets.QApplication(sys.argv)
 
@@ -46,7 +48,7 @@ def main() -> int:
         QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
     )
 
-    headers = ["ID", "Name", "Quantity", "Condition", "Location"]
+    headers = ["Photo", "ID", "Name", "Quantity", "Condition", "Location"]
     # Keep the database keys in the same order as visible headers.
     field_names = [
         "item_id",
@@ -58,6 +60,8 @@ def main() -> int:
 
     table.setColumnCount(len(headers))
     table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().setDefaultSectionSize(70)
+    table.setIconSize(QtCore.QSize(64, 64))
 
     layout = QtWidgets.QVBoxLayout(window)
     layout.addWidget(add_item_button)
@@ -68,7 +72,15 @@ def main() -> int:
         table.setRowCount(len(items))
 
         for row_index, item in enumerate(items):
-            for column_index, field_name in enumerate(field_names):
+            image_filename = item["image_filename"]
+            photo_cell = QtWidgets.QTableWidgetItem()
+            if image_filename:
+                thumbnail_path = get_thumbnail_path(db_path, image_filename)
+                if thumbnail_path:
+                    photo_cell.setIcon(QtGui.QIcon(str(thumbnail_path)))
+            table.setItem(row_index, 0, photo_cell)
+
+            for column_index, field_name in enumerate(field_names, 1):
                 table.setItem(
                     row_index,
                     column_index,

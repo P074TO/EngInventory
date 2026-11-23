@@ -7,14 +7,11 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 import shutil
-import uuid
 
 
 @dataclass
 class ItemDraft:
-    """
-    Hold item details and an optional source path for a photo.
-    """
+    """Hold item details and an optional source path for a photo."""
 
     name: str
     category: str
@@ -130,7 +127,8 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
                 raise RuntimeError("SQLite did not return a new item ID")
             if draft.photo_path:
                 images_dir = db_path.parent / "images"
-                image_filename = f"{item_id}_{uuid4().hex[:8]}{draft.photo_path.suffix.lower()}"
+                file_suffix = draft.photo_path.suffix.lower()
+                image_filename = f"{item_id}_{uuid4().hex[:8]}{file_suffix}"
                 image_path = images_dir / image_filename
                 images_dir.mkdir(parents=True, exist_ok=True)
                 with (
@@ -157,11 +155,12 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
     """
     Return saved items for display in the inventory table.
 
-    Fetching n items takes O(n) time and O(n) space.
+    Fetching n items takes O(n) time and O(n) space. The returned
+    rows include the optional photo filename.
     """
     select_sql = """
         SELECT item_id, name, quantity, condition,
-        storage_location
+        storage_location, image_filename
         FROM items
     """
 
