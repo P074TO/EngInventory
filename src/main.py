@@ -7,7 +7,7 @@ import sys
 
 from PySide6 import QtCore, QtWidgets, QtGui
 
-from .db import ItemDraft, init_db, list_items, add_item
+from .db import ItemDraft, init_db, list_items, add_item, get_item
 from .photos import get_thumbnail_path
 
 
@@ -86,6 +86,35 @@ def main() -> int:
                     column_index,
                     QtWidgets.QTableWidgetItem(str(item[field_name])),
                 )
+
+    def open_item_details(row_index: int, column_index: int) -> None:
+        """Open the detail dialog for the item in the clicked row."""
+        selected_id = table.item(row_index, 1)
+
+        if selected_id:
+            row = get_item(db_path, int(selected_id.text()))
+            if row is None:
+                return
+            item_id = row["item_id"]
+            name = row["name"]
+            image_filename = row["image_filename"]
+            dialog = QtWidgets.QDialog(window)
+            dialog.setWindowTitle(f"Item {item_id} · {name}")
+            details_layout = QtWidgets.QVBoxLayout(dialog)
+            photo_label = QtWidgets.QLabel("No photo available.")
+            details_layout.addWidget(photo_label)
+            # Use the original image for the larger detail preview.
+            if image_filename:
+                image_path = db_path.parent / "images" / image_filename
+                pixmap = QtGui.QPixmap(str(image_path))
+                if pixmap.isNull() is False:
+                    detail_pixmap = pixmap.scaled(
+                        480, 320, QtCore.Qt.AspectRatioMode.KeepAspectRatio
+                    )
+                    photo_label.setPixmap(detail_pixmap)
+            dialog.exec()
+
+    table.cellDoubleClicked.connect(open_item_details)
 
     def open_add_item_dialog() -> None:
         dialog = QtWidgets.QDialog(window)

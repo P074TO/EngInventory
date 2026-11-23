@@ -169,3 +169,23 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
         cursor = connection.cursor()
         cursor.execute(select_sql)
         return cursor.fetchall()
+
+
+def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
+    """
+    Return an inventory item by ID, or None if it is missing.
+
+    The indexed primary-key lookup takes O(log n) time for n items.
+    """
+    select_sql = """
+        SELECT item_id, name, quantity, condition,
+        storage_location, image_filename
+        FROM items
+        WHERE item_id = ?
+    """
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        cursor = connection.cursor()
+        cursor.execute(select_sql, (item_id,))
+        return cursor.fetchone()
