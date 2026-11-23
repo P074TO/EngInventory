@@ -1,12 +1,12 @@
-"""SQLiite setup and inventory item storage."""
+"""SQLite setup and inventory item storage."""
 
+import shutil
+import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
-import sqlite3
 from uuid import uuid4
-import shutil
 
 
 @dataclass
