@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..db import get_item
+from ..inventory_db import get_item
 from .borrow_dialog import open_borrow_dialog
 
 

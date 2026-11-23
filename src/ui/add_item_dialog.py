@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..db import ItemDraft, add_item
+from ..inventory_db import ItemDraft, add_item
 
 
 def open_add_item_dialog(parent: QtWidgets.QWidget, db_path: Path) -> bool:

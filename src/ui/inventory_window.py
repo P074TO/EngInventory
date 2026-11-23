@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..db import list_items
+from ..inventory_db import list_items
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import open_item_details
