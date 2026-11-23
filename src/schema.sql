@@ -28,3 +28,23 @@ CREATE TABLE IF NOT EXISTS items (
   image_filename TEXT NULL
 );
 
+-- Each loan records one borrowed unit.
+CREATE TABLE IF NOT EXISTS loans (
+  loan_id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(item_id),
+  -- Keep borrower IDs as text to preserve leading zeroes.
+  borrower_id TEXT NOT NULL
+    CHECK (length(trim(borrower_id)) > 0),
+  borrower_name TEXT NOT NULL
+    CHECK (length(trim(borrower_name)) > 0),
+  purpose TEXT NOT NULL
+    CHECK (length(trim(purpose)) > 0),
+  borrower_role TEXT NOT NULL
+    CHECK (borrower_role IN ('Faculty', 'Student')),
+  borrowed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  due_date TEXT NOT NULL,
+  -- A loan stays active while returned_at is NULL.
+  returned_at TEXT,
+  return_condition TEXT
+    CHECK (return_condition IN('Good', 'Damaged', 'Lost'))
+);
