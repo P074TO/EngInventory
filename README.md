@@ -37,6 +37,14 @@ The assignment requires custom data structures and algorithms. Planned uses incl
 
 Each required DSA module will have at least five unit-test assertions covering normal, boundary, and error cases. App checks will also verify that invalid inputs show a clear error and leave saved records unchanged.
 
+Run the application smoke tests with:
+
+```bash
+uv run --locked python -m unittest discover -s tests
+```
+
+The tests use temporary databases and run Qt without opening desktop windows.
+
 ## Windows release
 
 Development takes place on macOS. The installer will be built and verified on Windows, with an offline launch tested in a clean Windows environment.
