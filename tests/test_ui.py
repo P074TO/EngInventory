@@ -77,16 +77,22 @@ class ApplicationTests(unittest.TestCase):
         if dialog_errors:
             raise dialog_errors[0]
 
-    def test_add_refreshes_table_and_saved_photos_open_in_details(self):
+    def test_add_refreshes_table_and_selection_updates_details_panel(self):
         photo_path = self.root / "meter.png"
         photo = QtGui.QImage(120, 80, QtGui.QImage.Format.Format_RGB32)
         photo.fill(QtCore.Qt.GlobalColor.red)
         self.assertTrue(photo.save(str(photo_path)))
         titles = []
 
-        def add_and_open(window) -> None:
+        def add_and_select(window) -> None:
             add_button = window.findChild(QtWidgets.QPushButton)
-            table = window.findChild(QtWidgets.QTableWidget)
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            photo_label, details_label = panel.findChildren(QtWidgets.QLabel)
+            prompt = "Select an item to view its details."
+            self.assertEqual(details_label.text(), prompt)
+
             add_button.click()
             self.assertEqual(table.rowCount(), 1)
             self.assertEqual(table.item(0, 2).text(), "Multimeter")
@@ -94,51 +100,58 @@ class ApplicationTests(unittest.TestCase):
             add_button.click()
             self.assertEqual(table.rowCount(), 2)
             self.assertTrue(table.item(1, 0).icon().isNull())
-            table.cellDoubleClicked.emit(0, 0)
-            table.cellDoubleClicked.emit(1, 2)
+
+            table.selectRow(0)
+            self.assertTrue(details_label.text().startswith("Multimeter"))
+            self.assertFalse(photo_label.pixmap().isNull())
+            table.selectRow(1)
+            self.assertEqual(
+                details_label.text().splitlines(),
+                [
+                    "<b>Caliper</b>",
+                    "Quantity: 1",
+                    "Condition: Good",
+                    "Storage location: Cabinet A",
+                ],
+            )
+            self.assertEqual(
+                details_label.textFormat(), QtCore.Qt.TextFormat.PlainText
+            )
+            self.assertEqual(photo_label.text(), "No photo available.")
+            self.assertTrue(photo_label.pixmap().isNull())
+            table.clearSelection()
+            self.assertEqual(details_label.text(), prompt)
+            self.assertEqual(photo_label.text(), "")
 
         def use_dialog(dialog) -> None:
             title = dialog.windowTitle()
+            self.assertEqual(title, "Add Item")
             titles.append(title)
-            if title == "Add Item":
-                serial = f"DEMO-{titles.count(title)}"
-                fields = dialog.findChildren(QtWidgets.QLineEdit)
-                for field, value in zip(
-                    fields,
-                    ("Multimeter", "Test", "Demo", "DM", serial, "Cabinet A"),
-                    strict=False,
+            with_photo = len(titles) == 1
+            name = "Multimeter" if with_photo else "<b>Caliper</b>"
+            serial = f"DEMO-{len(titles)}"
+            fields = dialog.findChildren(QtWidgets.QLineEdit)
+            for field, value in zip(
+                fields,
+                (name, "Test", "Demo", "DM", serial, "Cabinet A"),
+                strict=False,
+            ):
+                field.setText(value)
+            if with_photo:
+                choose_photo = dialog.findChild(QtWidgets.QPushButton)
+                with patch.object(
+                    QtWidgets.QFileDialog,
+                    "getOpenFileName",
+                    return_value=(str(photo_path), "Images"),
                 ):
-                    field.setText(value)
-                if serial == "DEMO-1":
-                    choose_photo = dialog.findChild(QtWidgets.QPushButton)
-                    with patch.object(
-                        QtWidgets.QFileDialog,
-                        "getOpenFileName",
-                        return_value=(str(photo_path), "Images"),
-                    ):
-                        choose_photo.click()
-                buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
-                buttons.button(
-                    QtWidgets.QDialogButtonBox.StandardButton.Save
-                ).click()
-            else:
-                label = dialog.findChild(QtWidgets.QLabel)
-                if title == "Item 1 · Multimeter":
-                    self.assertFalse(label.pixmap().isNull())
-                else:
-                    self.assertEqual(label.text(), "No photo available.")
-                dialog.reject()
+                    choose_photo.click()
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            buttons.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            ).click()
 
-        self.run_app(add_and_open, use_dialog)
-        self.assertEqual(
-            titles,
-            [
-                "Add Item",
-                "Add Item",
-                "Item 1 · Multimeter",
-                "Item 2 · Multimeter",
-            ],
-        )
+        self.run_app(add_and_select, use_dialog)
+        self.assertEqual(titles, ["Add Item", "Add Item"])
         with closing(sqlite3.connect(self.db_path)) as connection:
             rows = connection.execute(
                 "SELECT image_filename FROM items ORDER BY item_id"
@@ -150,23 +163,25 @@ class ApplicationTests(unittest.TestCase):
         )
 
     def test_borrow_cancel_save_and_out_of_stock(self):
-        def open_details(window) -> None:
+        def borrow_from_panel(window) -> None:
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            borrow_button = panel.findChild(QtWidgets.QPushButton)
+            self.assertFalse(borrow_button.isEnabled())
             window.findChild(QtWidgets.QPushButton).click()
-            table = window.findChild(QtWidgets.QTableWidget)
-            table.cellDoubleClicked.emit(0, 2)
+            table.selectRow(0)
+            self.assertTrue(borrow_button.isEnabled())
+            for _ in range(3):
+                borrow_button.click()
+                self.assertTrue(table.item(0, 1).isSelected())
+            table.clearSelection()
+            self.assertFalse(borrow_button.isEnabled())
 
         borrow_attempts = []
 
         def use_dialog(dialog) -> None:
             title = dialog.windowTitle()
-            if title.startswith("Item "):
-                self.assertEqual(title, "Item 1 · Multimeter")
-                borrow_button = dialog.findChild(QtWidgets.QPushButton)
-                for _ in range(3):
-                    borrow_button.click()
-                dialog.reject()
-                return
-
             fields = dialog.findChildren(QtWidgets.QLineEdit)
             buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
             if title == "Add Item":
@@ -180,6 +195,9 @@ class ApplicationTests(unittest.TestCase):
                 )
             else:
                 self.assertEqual(title, "Borrow · Multimeter")
+                self.assertEqual(
+                    dialog.parentWidget().windowTitle(), "EngInventory"
+                )
                 borrow_attempts.append(title)
                 if len(borrow_attempts) == 1:
                     buttons.button(
@@ -207,7 +225,7 @@ class ApplicationTests(unittest.TestCase):
                 dialog.reject()
 
         with patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            self.run_app(open_details, use_dialog)
+            self.run_app(borrow_from_panel, use_dialog)
 
         self.assertEqual(len(borrow_attempts), 3)
         warning.assert_called_once()

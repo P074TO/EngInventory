@@ -1,43 +1,77 @@
-"""Display a saved item and give access to borrowing it."""
+"""Build the inventory details panel and its Borrow action."""
 
+from collections.abc import Callable
 from pathlib import Path
+from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..inventory_db import get_item
 from .borrow_dialog import open_borrow_dialog
 
 
-def open_item_details(
-    parent: QtWidgets.QWidget, db_path: Path, item_id: int
-) -> None:
-    """Open the detail dialog for the given item ID."""
-    row = get_item(db_path, item_id)
-    if row is None:
-        return
-    name = row["name"]
-    image_filename = row["image_filename"]
-    dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle(f"Item {item_id} · {name}")
-    details_layout = QtWidgets.QVBoxLayout(dialog)
-    photo_label = QtWidgets.QLabel("No photo available.")
-    details_layout.addWidget(photo_label)
-    # Use the original image for the larger detail preview.
-    if image_filename:
-        image_path = db_path.parent / "images" / image_filename
-        pixmap = QtGui.QPixmap(str(image_path))
-        if pixmap.isNull() is False:
-            detail_pixmap = pixmap.scaled(
-                480, 320, QtCore.Qt.AspectRatioMode.KeepAspectRatio
-            )
-            photo_label.setPixmap(detail_pixmap)
+def create_item_details_panel(
+    db_path: Path,
+) -> tuple[QtWidgets.QWidget, Callable[[Row | None], None]]:
+    """Return the details widget and a callback that displays a selected item."""
+    selection_prompt = "Select an item to view its details."
+    panel = QtWidgets.QWidget()
+    details_layout = QtWidgets.QVBoxLayout(panel)
+    photo_label = QtWidgets.QLabel()
+    details_label = QtWidgets.QLabel(selection_prompt)
+    # Display saved text literally, including angle brackets.
+    details_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
 
     borrow_button = QtWidgets.QPushButton("Borrow")
+    borrow_button.setEnabled(False)
+
+    details_layout.addWidget(photo_label)
+    details_layout.addWidget(details_label)
     details_layout.addWidget(borrow_button)
+    details_layout.addStretch()
+
+    selected_item: Row | None = None
+
+    def show_item(item: Row | None) -> None:
+        """Display the item or reset the panel on empty selection."""
+        nonlocal selected_item
+        selected_item = item
+        borrow_button.setEnabled(item is not None)
+
+        if item is None:
+            photo_label.clear()
+            details_label.setText(selection_prompt)
+            return
+
+        details_label.setText(
+            f"{item['name']}\n"
+            f"Quantity: {item['quantity']}\n"
+            f"Condition: {item['condition']}\n"
+            f"Storage location: {item['storage_location']}"
+        )
+
+        # Scale the original photo for the panel preview.
+        image_filename = item["image_filename"]
+        if image_filename:
+            image_path = db_path.parent / "images" / image_filename
+            pixmap = QtGui.QPixmap(str(image_path))
+
+            if not pixmap.isNull():
+                preview = pixmap.scaled(
+                    280, 180, QtCore.Qt.AspectRatioMode.KeepAspectRatio
+                )
+                photo_label.setPixmap(preview)
+                return
+
+        photo_label.setText("No photo available.")
 
     def borrow_selected_item() -> None:
-        open_borrow_dialog(dialog, db_path, item_id, name)
+        if selected_item is not None:
+            open_borrow_dialog(
+                panel.window(),
+                db_path,
+                selected_item["item_id"],
+                selected_item["name"],
+            )
 
     borrow_button.clicked.connect(borrow_selected_item)
-
-    dialog.exec()
+    return panel, show_item
