@@ -10,9 +10,12 @@ from .borrow_dialog import open_borrow_dialog
 
 
 def create_item_details_panel(
-    db_path: Path,
+    db_path: Path, on_borrowed: Callable[[], None]
 ) -> tuple[QtWidgets.QWidget, Callable[[Row | None], None]]:
-    """Return the details widget and a callback that displays a selected item."""
+    """Build the details panel and return its item display callback.
+
+    Call on_borrowed after the Borrow dialog saves a loan.
+    """
     selection_prompt = "Select an item to view its details."
     panel = QtWidgets.QWidget()
     details_layout = QtWidgets.QVBoxLayout(panel)
@@ -35,7 +38,9 @@ def create_item_details_panel(
         """Display the item or reset the panel on empty selection."""
         nonlocal selected_item
         selected_item = item
-        borrow_button.setEnabled(item is not None)
+        borrow_button.setEnabled(
+            item is not None and item["available_quantity"] > 0
+        )
 
         if item is None:
             photo_label.clear()
@@ -45,6 +50,7 @@ def create_item_details_panel(
         details_label.setText(
             f"{item['name']}\n"
             f"Quantity: {item['quantity']}\n"
+            f"Available: {item['available_quantity']}\n"
             f"Condition: {item['condition']}\n"
             f"Storage location: {item['storage_location']}"
         )
@@ -66,12 +72,14 @@ def create_item_details_panel(
 
     def borrow_selected_item() -> None:
         if selected_item is not None:
-            open_borrow_dialog(
+            saved = open_borrow_dialog(
                 panel.window(),
                 db_path,
                 selected_item["item_id"],
                 selected_item["name"],
             )
+            if saved:
+                on_borrowed()
 
     borrow_button.clicked.connect(borrow_selected_item)
     return panel, show_item

@@ -10,8 +10,8 @@ from ..loans_db import LoanDraft, borrow_item
 
 def open_borrow_dialog(
     parent: QtWidgets.QWidget, db_path: Path, item_id: int, name: str
-) -> None:
-    """Open the borrow form for the selected item."""
+) -> bool:
+    """Open the borrow form and return whether a loan was saved."""
     borrow_dialog = QtWidgets.QDialog(parent)
     borrow_dialog.setWindowTitle(f"Borrow · {name}")
 
@@ -67,4 +67,4 @@ def open_borrow_dialog(
             borrow_dialog.accept()
 
     button_box.accepted.connect(save_borrow)
-    borrow_dialog.exec()
+    return borrow_dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted

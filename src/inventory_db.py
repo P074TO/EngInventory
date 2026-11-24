@@ -126,16 +126,29 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
 
 
 def list_items(db_path: Path) -> list[sqlite3.Row]:
-    """
-    Return saved items for display in the inventory table.
+    """Return inventory rows with availability and photo filenames.
 
-    Fetching n items takes O(n) time and O(n) space. The returned
-    rows include the optional photo filename.
+    Count active loans by item before joining the counts to the
+    inventory. Without a supporting index, grouping m loan records
+    can take O(m log m) time. Fetching n rows uses O(n) Python space.
     """
     select_sql = """
-        SELECT item_id, name, quantity, condition,
-        storage_location, image_filename
+        SELECT
+            items.item_id,
+            items.name,
+            items.quantity,
+            items.condition,
+            items.storage_location,
+            items.image_filename,
+            items.quantity - COALESCE(active_loans.loan_count, 0)
+                AS available_quantity
         FROM items
+        LEFT JOIN (
+            SELECT item_id, COUNT(*) AS loan_count
+            FROM loans
+            WHERE returned_at IS NULL
+            GROUP BY item_id
+        ) AS active_loans ON active_loans.item_id = items.item_id
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
@@ -147,17 +160,29 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
 
 def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
     """
-    Return an inventory item by ID, or None if it is missing.
+    Return an item with its available quantity, or None if missing.
 
-    The indexed primary-key lookup takes O(log n) time for n items.
+    Available quantity is total stock minus the number of active loans.
+    The indexed item lookup and loan count take O(log n + m) time for
+    n inventory items and m loan records.
     """
     select_sql = """
-        SELECT item_id, name, quantity, condition,
-        storage_location, image_filename
+        SELECT
+            items.item_id,
+            items.name,
+            items.quantity,
+            items.condition,
+            items.storage_location,
+            items.image_filename,
+            items.quantity - (
+                SELECT COUNT(*)
+                FROM loans
+                WHERE loans.item_id = items.item_id
+                  AND loans.returned_at IS NULL
+            ) AS available_quantity
         FROM items
-        WHERE item_id = ?
+        WHERE items.item_id = ?
     """
-
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
         cursor = connection.cursor()

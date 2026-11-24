@@ -110,6 +110,7 @@ class ApplicationTests(unittest.TestCase):
                 [
                     "<b>Caliper</b>",
                     "Quantity: 1",
+                    "Available: 1",
                     "Condition: Good",
                     "Storage location: Cabinet A",
                 ],
@@ -119,7 +120,10 @@ class ApplicationTests(unittest.TestCase):
             )
             self.assertEqual(photo_label.text(), "No photo available.")
             self.assertTrue(photo_label.pixmap().isNull())
+            borrow_button = panel.findChild(QtWidgets.QPushButton)
+            self.assertTrue(borrow_button.isEnabled())
             table.clearSelection()
+            self.assertFalse(borrow_button.isEnabled())
             self.assertEqual(details_label.text(), prompt)
             self.assertEqual(photo_label.text(), "")
 
@@ -162,7 +166,7 @@ class ApplicationTests(unittest.TestCase):
             (self.db_path.parent / "thumbnails" / rows[0][0]).is_file()
         )
 
-    def test_borrow_cancel_save_and_out_of_stock(self):
+    def test_borrow_cancel_then_save_refreshes_availability(self):
         def borrow_from_panel(window) -> None:
             splitter = window.findChild(QtWidgets.QSplitter)
             table = splitter.widget(0)
@@ -172,11 +176,21 @@ class ApplicationTests(unittest.TestCase):
             window.findChild(QtWidgets.QPushButton).click()
             table.selectRow(0)
             self.assertTrue(borrow_button.isEnabled())
-            for _ in range(3):
-                borrow_button.click()
-                self.assertTrue(table.item(0, 1).isSelected())
-            table.clearSelection()
+            _, details_label = panel.findChildren(QtWidgets.QLabel)
+
+            borrow_button.click()
+            self.assertEqual(table.item(0, 3).text(), "1")
+            self.assertIn("Available: 1", details_label.text().splitlines())
+            self.assertTrue(borrow_button.isEnabled())
+            self.assertTrue(table.item(0, 1).isSelected())
+
+            borrow_button.click()
+            self.assertEqual(table.item(0, 3).text(), "0")
+            details = details_label.text().splitlines()
+            self.assertIn("Quantity: 1", details)
+            self.assertIn("Available: 0", details)
             self.assertFalse(borrow_button.isEnabled())
+            self.assertTrue(table.item(0, 1).isSelected())
 
         borrow_attempts = []
 
@@ -214,24 +228,15 @@ class ApplicationTests(unittest.TestCase):
             buttons.button(
                 QtWidgets.QDialogButtonBox.StandardButton.Save
             ).click()
-            if len(borrow_attempts) < 3:
-                self.assertEqual(
-                    dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
-                )
-            else:
-                self.assertEqual(
-                    dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
-                )
-                dialog.reject()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
 
         with patch.object(QtWidgets.QMessageBox, "warning") as warning:
             self.run_app(borrow_from_panel, use_dialog)
 
-        self.assertEqual(len(borrow_attempts), 3)
-        warning.assert_called_once()
-        self.assertEqual(
-            warning.call_args.args[2], "No units are available for this item."
-        )
+        self.assertEqual(len(borrow_attempts), 2)
+        warning.assert_not_called()
         with closing(sqlite3.connect(self.db_path)) as connection:
             rows = connection.execute(
                 "SELECT item_id, borrower_id FROM loans"

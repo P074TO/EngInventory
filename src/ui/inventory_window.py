@@ -35,12 +35,12 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
     )
 
-    headers = ["Photo", "ID", "Name", "Quantity", "Condition", "Location"]
+    headers = ["Photo", "ID", "Name", "Available", "Condition", "Location"]
     # Match the headers after the Photo column.
     field_names = [
         "item_id",
         "name",
-        "quantity",
+        "available_quantity",
         "condition",
         "storage_location",
     ]
@@ -52,14 +52,6 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     layout = QtWidgets.QVBoxLayout(window)
     layout.addWidget(add_item_button)
-
-    details_panel, show_item = create_item_details_panel(db_path)
-
-    splitter = QtWidgets.QSplitter()
-    splitter.addWidget(table)
-    splitter.addWidget(details_panel)
-    splitter.setSizes([700, 350])
-    layout.addWidget(splitter)
 
     def refresh_items() -> None:
         """Rebuild the table from the saved inventory."""
@@ -101,6 +93,22 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         item = get_item(db_path, item_id) if item_id is not None else None
 
         show_item(item)
+
+    def refresh_after_borrow() -> None:
+        """Refresh availability after a loan is committed."""
+        refresh_items()
+        # The selected row can stay the same after a table refresh.
+        update_details()
+
+    details_panel, show_item = create_item_details_panel(
+        db_path, refresh_after_borrow
+    )
+
+    splitter = QtWidgets.QSplitter()
+    splitter.addWidget(table)
+    splitter.addWidget(details_panel)
+    splitter.setSizes([700, 350])
+    layout.addWidget(splitter)
 
     table.itemSelectionChanged.connect(update_details)
 
