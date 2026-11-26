@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
-from ..db import LoanDraft, borrow_item
+from ..loans_db import LoanDraft, borrow_item
 
 
 def open_borrow_dialog(
