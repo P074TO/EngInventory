@@ -1,0 +1,133 @@
+"""Exercise SQLite behavior using disposable inventory databases."""
+
+import shutil
+import sqlite3
+import unittest
+from contextlib import closing
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from src.db import (
+    ItemDraft,
+    LoanDraft,
+    add_item,
+    borrow_item,
+    get_item,
+    init_db,
+    list_items,
+    return_item,
+)
+
+
+class StorageTests(unittest.TestCase):
+    """Check inventory, photos, and loans through the storage API."""
+
+    def setUp(self) -> None:
+        folder = self.enterContext(TemporaryDirectory())
+        self.db_path = Path(folder) / "inventory.db"
+        self.draft = ItemDraft(
+            name=" Multimeter ",
+            category="Measurement",
+            manufacturer="Demo",
+            model="DM-100",
+            serial_no="DEMO-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        init_db(self.db_path)
+
+    def test_inventory_survives_initialization_and_rejects_duplicate(self):
+        item_id = add_item(self.db_path, self.draft)
+        with self.assertRaisesRegex(
+            ValueError, "serial number already exists"
+        ):
+            add_item(self.db_path, replace(self.draft, name="Duplicate"))
+
+        init_db(self.db_path)
+
+        rows = list_items(self.db_path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["item_id"], item_id)
+        self.assertIsNone(rows[0]["image_filename"])
+        item = get_item(self.db_path, item_id)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["name"], "Multimeter")
+
+    def test_existing_database_gains_photo_column(self):
+        item_id = add_item(self.db_path, self.draft)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("ALTER TABLE items DROP COLUMN image_filename")
+            connection.commit()
+
+        init_db(self.db_path)
+        init_db(self.db_path)
+
+        item = get_item(self.db_path, item_id)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["name"], "Multimeter")
+        self.assertIsNone(item["image_filename"])
+
+    def test_save_copies_photo_and_records_its_filename(self):
+        photo = self.db_path.parent / "original.PNG"
+        photo.write_bytes(b"sample original")
+        item_id = add_item(self.db_path, replace(self.draft, photo_path=photo))
+
+        item = get_item(self.db_path, item_id)
+        self.assertIsNotNone(item)
+        filename = item["image_filename"]
+        self.assertRegex(filename, rf"^{item_id}_[0-9a-f]{{8}}\.png$")
+        saved = self.db_path.parent / "images" / filename
+        self.assertEqual(saved.read_bytes(), photo.read_bytes())
+
+    def test_failed_photo_copy_rolls_back_item_and_cleans_up_partial_file(
+        self,
+    ):
+        def fail_after_write(src, dst):
+            dst.write(src.read(1))
+            raise OSError("Copy interrupted")
+
+        photo = self.db_path.parent / "original.png"
+        photo.write_bytes(b"sample original")
+        with (
+            patch.object(shutil, "copyfileobj", side_effect=fail_after_write),
+            self.assertRaisesRegex(OSError, "Copy interrupted"),
+        ):
+            add_item(self.db_path, replace(self.draft, photo_path=photo))
+
+        self.assertEqual(list_items(self.db_path), [])
+        self.assertEqual(list((self.db_path.parent / "images").iterdir()), [])
+        self.assertGreater(add_item(self.db_path, self.draft), 0)
+
+    def test_last_unit_can_be_borrowed_again_after_return(self):
+        item_id = add_item(self.db_path, self.draft)
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            purpose="Lab",
+            borrower_role="Student",
+            due_date=date(2026, 11, 30),
+        )
+
+        loan_id = borrow_item(self.db_path, draft)
+        with self.assertRaisesRegex(ValueError, "No units are available"):
+            borrow_item(self.db_path, draft)
+
+        return_item(self.db_path, loan_id, "Good")
+        with self.assertRaisesRegex(ValueError, "Active loan not found"):
+            return_item(self.db_path, loan_id, "Lost")
+
+        self.assertNotEqual(borrow_item(self.db_path, draft), loan_id)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            row = connection.execute(
+                "SELECT borrower_id, return_condition, returned_at "
+                "FROM loans WHERE loan_id = ?",
+                (loan_id,),
+            ).fetchone()
+        self.assertEqual(row[:2], ("00123", "Good"))
+        self.assertIsNotNone(row[2])
