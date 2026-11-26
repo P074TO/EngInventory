@@ -6,10 +6,10 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .db import get_item, init_db, list_items
+from .db import init_db, list_items
 from .photos import get_thumbnail_path
 from .ui.add_item_dialog import open_add_item_dialog
-from .ui.borrow_dialog import open_borrow_dialog
+from .ui.item_details import open_item_details
 
 
 def main() -> int:
@@ -88,43 +88,12 @@ def main() -> int:
                     QtWidgets.QTableWidgetItem(str(item[field_name])),
                 )
 
-    def open_item_details(row_index: int, column_index: int) -> None:
-        """Open the detail dialog for the item in the clicked row."""
+    def show_item_details(row_index: int, _column_index: int) -> None:
         selected_id = table.item(row_index, 1)
-
         if selected_id:
-            row = get_item(db_path, int(selected_id.text()))
-            if row is None:
-                return
-            item_id = row["item_id"]
-            name = row["name"]
-            image_filename = row["image_filename"]
-            dialog = QtWidgets.QDialog(window)
-            dialog.setWindowTitle(f"Item {item_id} · {name}")
-            details_layout = QtWidgets.QVBoxLayout(dialog)
-            photo_label = QtWidgets.QLabel("No photo available.")
-            details_layout.addWidget(photo_label)
-            # Use the original image for the larger detail preview.
-            if image_filename:
-                image_path = db_path.parent / "images" / image_filename
-                pixmap = QtGui.QPixmap(str(image_path))
-                if pixmap.isNull() is False:
-                    detail_pixmap = pixmap.scaled(
-                        480, 320, QtCore.Qt.AspectRatioMode.KeepAspectRatio
-                    )
-                    photo_label.setPixmap(detail_pixmap)
+            open_item_details(window, db_path, int(selected_id.text()))
 
-            borrow_button = QtWidgets.QPushButton("Borrow")
-            details_layout.addWidget(borrow_button)
-
-            def borrow_selected_item() -> None:
-                open_borrow_dialog(dialog, db_path, item_id, name)
-
-            borrow_button.clicked.connect(borrow_selected_item)
-
-            dialog.exec()
-
-    table.cellDoubleClicked.connect(open_item_details)
+    table.cellDoubleClicked.connect(show_item_details)
 
     def add_inventory_item() -> None:
         if open_add_item_dialog(window, db_path):
