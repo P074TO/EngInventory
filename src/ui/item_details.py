@@ -1,4 +1,4 @@
-"""Build the inventory details panel and its Borrow action."""
+"""Build the inventory details panel and its loan actions."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -6,15 +6,17 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..loans_db import list_active_loans
 from .borrow_dialog import open_borrow_dialog
+from .return_dialog import open_return_dialog
 
 
 def create_item_details_panel(
-    db_path: Path, on_borrowed: Callable[[], None]
+    db_path: Path, on_loan_changed: Callable[[], None]
 ) -> tuple[QtWidgets.QWidget, Callable[[Row | None], None]]:
     """Build the details panel and return its item display callback.
 
-    Call on_borrowed after the Borrow dialog saves a loan.
+    Call on_loan_changed after a borrow or return is saved.
     """
     selection_prompt = "Select an item to view its details."
     panel = QtWidgets.QWidget()
@@ -27,12 +29,41 @@ def create_item_details_panel(
     borrow_button = QtWidgets.QPushButton("Borrow")
     borrow_button.setEnabled(False)
 
+    loans_group = QtWidgets.QGroupBox("Active loans")
+    loans_layout = QtWidgets.QVBoxLayout(loans_group)
+    loan_list = QtWidgets.QListWidget()
+    return_button = QtWidgets.QPushButton("Return")
+    return_button.setEnabled(False)
+    loans_layout.addWidget(loan_list)
+    loans_layout.addWidget(return_button)
+    loans_group.hide()
+
     details_layout.addWidget(photo_label)
     details_layout.addWidget(details_label)
     details_layout.addWidget(borrow_button)
-    details_layout.addStretch()
+    details_layout.addWidget(loans_group, stretch=1)
 
     selected_item: Row | None = None
+    loan_id_role = QtCore.Qt.ItemDataRole.UserRole
+
+    def show_active_loans(item_id: int | None) -> None:
+        """Replace the listed loans and clear any previous loan selection."""
+        loan_list.clear()
+        return_button.setEnabled(False)
+        loans_group.setVisible(item_id is not None)
+        if item_id is None:
+            return
+
+        loans = list_active_loans(db_path, item_id)
+        loans_group.setTitle(f"Active loans ({len(loans)})")
+        for loan in loans:
+            loan_id = loan["loan_id"]
+            entry = QtWidgets.QListWidgetItem(
+                f"#{loan_id} · {loan['borrower_name']}\nDue {loan['due_date']}"
+            )
+            # Keep the database ID separate from the text users see.
+            entry.setData(loan_id_role, loan_id)
+            loan_list.addItem(entry)
 
     def show_item(item: Row | None) -> None:
         """Display the item or reset the panel on empty selection."""
@@ -41,6 +72,7 @@ def create_item_details_panel(
         borrow_button.setEnabled(
             item is not None and item["available_quantity"] > 0
         )
+        show_active_loans(item["item_id"] if item is not None else None)
 
         if item is None:
             photo_label.clear()
@@ -79,7 +111,21 @@ def create_item_details_panel(
                 selected_item["name"],
             )
             if saved:
-                on_borrowed()
+                on_loan_changed()
+
+    def update_return_button() -> None:
+        return_button.setEnabled(bool(loan_list.selectedItems()))
+
+    def return_selected_loan() -> None:
+        selection = loan_list.selectedItems()
+        if not selection:
+            return
+
+        loan_id = selection[0].data(loan_id_role)
+        if open_return_dialog(panel.window(), db_path, loan_id):
+            on_loan_changed()
 
     borrow_button.clicked.connect(borrow_selected_item)
+    loan_list.itemSelectionChanged.connect(update_return_button)
+    return_button.clicked.connect(return_selected_loan)
     return panel, show_item

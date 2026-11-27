@@ -94,14 +94,14 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
         show_item(item)
 
-    def refresh_after_borrow() -> None:
-        """Refresh availability after a loan is committed."""
+    def refresh_after_loan_change() -> None:
+        """Refresh availability and active loans after a loan changes."""
         refresh_items()
         # The selected row can stay the same after a table refresh.
         update_details()
 
     details_panel, show_item = create_item_details_panel(
-        db_path, refresh_after_borrow
+        db_path, refresh_after_loan_change
     )
 
     splitter = QtWidgets.QSplitter()

@@ -5,12 +5,16 @@ import sqlite3
 import sys
 import unittest
 from contextlib import closing
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
+from src.loans_db import list_active_loans
 from src.main import main
 
 
@@ -242,3 +246,122 @@ class ApplicationTests(unittest.TestCase):
                 "SELECT item_id, borrower_id FROM loans"
             ).fetchall()
         self.assertEqual(rows, [(1, "00123")])
+
+    def test_return_cancel_then_save_reopens_stock_for_the_selected_item(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="Multimeter",
+            category="Measurement",
+            manufacturer="Demo",
+            model="DM-100",
+            serial_no="DEMO-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        item_id = add_item(self.db_path, equipment)
+        other_item_id = add_item(
+            self.db_path,
+            replace(equipment, name="Caliper", serial_no="DEMO-002"),
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 30),
+        )
+        other_loan_id = borrow_item(
+            self.db_path,
+            replace(
+                draft, item_id=other_item_id, borrower_name="Other Borrower"
+            ),
+        )
+        loan_id = borrow_item(self.db_path, draft)
+        return_attempts = []
+
+        def use_window(window) -> None:
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            _, details_label = panel.findChildren(QtWidgets.QLabel)
+            loans_group = panel.findChild(QtWidgets.QGroupBox)
+            loan_list = loans_group.findChild(QtWidgets.QListWidget)
+            return_button = loans_group.findChild(QtWidgets.QPushButton)
+            borrow_button = panel.findChild(QtWidgets.QPushButton)
+            row_index = next(
+                index
+                for index in range(table.rowCount())
+                if table.item(index, 1).text() == str(item_id)
+            )
+            table.selectRow(row_index)
+
+            self.assertEqual(loan_list.count(), 1)
+            self.assertIn("Example Borrower", loan_list.item(0).text())
+            self.assertFalse(return_button.isEnabled())
+            self.assertFalse(borrow_button.isEnabled())
+            self.assertEqual(table.item(row_index, 3).text(), "0")
+            loan_list.setCurrentRow(0)
+            self.assertTrue(return_button.isEnabled())
+
+            return_button.click()
+            self.assertEqual(loan_list.count(), 1)
+            self.assertTrue(return_button.isEnabled())
+            self.assertEqual(table.item(row_index, 3).text(), "0")
+            self.assertIn("Available: 0", details_label.text().splitlines())
+
+            return_button.click()
+            self.assertEqual(loan_list.count(), 0)
+            self.assertFalse(return_button.isEnabled())
+            self.assertTrue(borrow_button.isEnabled())
+            self.assertEqual(table.item(row_index, 3).text(), "1")
+            self.assertIn("Available: 1", details_label.text().splitlines())
+            self.assertTrue(table.item(row_index, 1).isSelected())
+
+        def use_dialog(dialog) -> None:
+            title = dialog.windowTitle()
+            self.assertEqual(title, f"Return loan #{loan_id}")
+            self.assertEqual(
+                dialog.parentWidget().windowTitle(), "EngInventory"
+            )
+            return_attempts.append(title)
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            if len(return_attempts) == 1:
+                buttons.button(
+                    QtWidgets.QDialogButtonBox.StandardButton.Cancel
+                ).click()
+                self.assertEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                )
+                return
+
+            condition = dialog.findChild(QtWidgets.QComboBox)
+            condition.setCurrentText("Damaged")
+            buttons.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            ).click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            self.run_app(use_window, use_dialog)
+
+        self.assertEqual(len(return_attempts), 2)
+        warning.assert_not_called()
+        self.assertEqual(list_active_loans(self.db_path, item_id), [])
+        other_loans = list_active_loans(self.db_path, other_item_id)
+        self.assertEqual(
+            [loan["loan_id"] for loan in other_loans], [other_loan_id]
+        )
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            returned = connection.execute(
+                "SELECT return_condition, returned_at FROM loans WHERE loan_id = ?",
+                (loan_id,),
+            ).fetchone()
+        self.assertEqual(returned[0], "Damaged")
+        self.assertIsNotNone(returned[1])
