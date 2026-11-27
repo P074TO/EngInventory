@@ -88,6 +88,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     layout.addWidget(no_matches_label)
 
     inventory: list[Row] = []
+    displayed_items: list[Row] = []
     items_by_id = HashTable[str, Row]()
     items_by_serial = HashTable[str, Row]()
     items_by_category = AVLTree[tuple[str, str, int], Row]()
@@ -114,7 +115,13 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         show_item(item)
 
     def render_items(items: list[Row]) -> None:
-        """Replace the displayed rows and restore selection by item ID."""
+        """Refresh the table when its rows change and keep the selected ID."""
+        nonlocal displayed_items
+        # A broad prefix can return the same rows in the same order.
+        if items == displayed_items:
+            update_details()
+            return
+
         selected_id = selected_item_id()
         # Replacing cells can emit intermediate selection changes.
         with QtCore.QSignalBlocker(table):
@@ -140,6 +147,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
                 if item["item_id"] == selected_id:
                     table.selectRow(row_index)
 
+        displayed_items = items
         update_details()
 
     def exact_matches(query: str) -> list[Row]:

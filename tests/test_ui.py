@@ -648,9 +648,11 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(displayed_ids(), [first_stand, second_stand])
             self.assertEqual(model.stringList(), ["Lab stand"])
 
+            visible_cell = table.item(0, 1)
             search_input.clear()
             self.assertEqual(model.stringList(), [])
             self.assertEqual(displayed_ids(), [first_stand, second_stand])
+            self.assertIs(table.item(0, 1), visible_cell)
 
         def unexpected_dialog(dialog) -> None:
             self.fail(f"Unexpected dialog: {dialog.windowTitle()}")
