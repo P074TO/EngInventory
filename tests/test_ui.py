@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
 from src.loans_db import list_active_loans
@@ -440,6 +440,9 @@ class ApplicationTests(unittest.TestCase):
             category_filter = window.findChild(QtWidgets.QComboBox)
             self.assertGreater(category_filter.findData("lab"), 0)
 
+            search_input.setText("lab st")
+            self.assertEqual(table.rowCount(), 1)
+            self.assertEqual(table.item(0, 2).text(), "Lab stand")
             search_input.clear()
             self.assertEqual(table.rowCount(), 4)
             self.assertFalse(no_matches.isVisible())
@@ -562,6 +565,92 @@ class ApplicationTests(unittest.TestCase):
             category_filter.setCurrentIndex(0)
             self.assertEqual(displayed_ids(), all_items)
             self.assertTrue(table.item(2, 1).isSelected())
+
+        def unexpected_dialog(dialog) -> None:
+            self.fail(f"Unexpected dialog: {dialog.windowTitle()}")
+
+        self.run_app(use_window, unexpected_dialog)
+
+    def test_prefix_search_and_autocomplete_with_exact_and_category(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="Laboratory clamp",
+            category="Holders",
+            manufacturer="Demo",
+            model="LAB",
+            serial_no="lab",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        clamp = add_item(self.db_path, equipment)
+        install_stand = replace(
+            equipment,
+            name="Lab stand",
+            category="Fixtures",
+            serial_no="LAB-001",
+        )
+        first_stand = add_item(self.db_path, install_stand)
+        second_stand = add_item(
+            self.db_path,
+            replace(install_stand, name="LAB STAND", serial_no="LAB-002"),
+        )
+        add_item(
+            self.db_path,
+            replace(equipment, name="Multimeter", serial_no="MEAS-001"),
+        )
+
+        def use_window(window) -> None:
+            table = window.findChild(QtWidgets.QTableWidget)
+            search_input = window.findChild(QtWidgets.QLineEdit)
+            category_filter = window.findChild(QtWidgets.QComboBox)
+            completer = search_input.findChild(QtWidgets.QCompleter)
+            popup = completer.popup()
+            model = completer.model()
+
+            def displayed_ids() -> list[int]:
+                return [
+                    int(table.item(row, 1).text())
+                    for row in range(table.rowCount())
+                ]
+
+            search_input.setFocus()
+            self.app.processEvents()
+            QtTest.QTest.keyClicks(search_input, "lab")
+            self.app.processEvents()
+
+            # The exact serial hit is first even though its name sorts later.
+            self.assertEqual(
+                displayed_ids(), [clamp, first_stand, second_stand]
+            )
+            self.assertEqual(
+                model.stringList(), ["Lab stand", "Laboratory clamp"]
+            )
+            self.assertTrue(popup.isVisible())
+
+            popup.setCurrentIndex(popup.model().index(1, 0))
+            self.assertEqual(search_input.text(), "lab")
+            QtTest.QTest.keyClick(popup, QtCore.Qt.Key.Key_Return)
+            self.assertEqual(search_input.text(), "Laboratory clamp")
+            self.assertEqual(displayed_ids(), [clamp])
+            self.assertFalse(popup.isVisible())
+
+            search_input.setText("LAB")
+            self.assertEqual(
+                displayed_ids(), [first_stand, second_stand, clamp]
+            )
+            category_filter.setCurrentIndex(
+                category_filter.findData("fixtures")
+            )
+            self.assertEqual(displayed_ids(), [first_stand, second_stand])
+            self.assertEqual(model.stringList(), ["Lab stand"])
+
+            search_input.clear()
+            self.assertEqual(model.stringList(), [])
+            self.assertEqual(displayed_ids(), [first_stand, second_stand])
 
         def unexpected_dialog(dialog) -> None:
             self.fail(f"Unexpected dialog: {dialog.windowTitle()}")

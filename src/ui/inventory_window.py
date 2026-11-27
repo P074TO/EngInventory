@@ -7,6 +7,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
+from ..dsa.trie import Trie
 from ..inventory_db import get_item, list_items
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
@@ -16,9 +17,10 @@ from .item_details import create_item_details_panel
 def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     """Build the inventory window and populate its table.
 
-    Building the indexes for n items takes O(n log n) time and O(n)
-    space for bounded fields. Rendering k matches takes O(k) time
-    and space, plus database access and thumbnail processing.
+    Building the AVL indexes takes O(n log n) time for bounded fields.
+    Trie construction also depends on name lengths and duplicate counts.
+    Rendering k matches takes O(k) time and space, plus database access
+    and thumbnail processing.
     """
     window = QtWidgets.QWidget()
 
@@ -27,9 +29,23 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     add_item_button = QtWidgets.QPushButton("Add Item")
     search_input = QtWidgets.QLineEdit()
-    search_input.setPlaceholderText("Search by item ID or serial number")
+    search_input.setPlaceholderText(
+        "Search by name, item ID, or serial number"
+    )
     search_input.setAccessibleName("Search inventory")
     search_input.setClearButtonEnabled(True)
+    suggestion_model = QtCore.QStringListModel(search_input)
+    completer = QtWidgets.QCompleter(suggestion_model, search_input)
+    # Display the suggestions supplied by the trie in their existing order.
+    completer.setCompletionMode(
+        QtWidgets.QCompleter.CompletionMode.UnfilteredPopupCompletion
+    )
+    completer.setMaxVisibleItems(8)
+    # Apply only accepted suggestions so moving through the popup keeps
+    # the current search results in place.
+    completer.setWidget(search_input)
+    completion_popup = completer.popup()
+    assert completion_popup is not None
     category_filter = QtWidgets.QComboBox()
     category_filter.setAccessibleName("Filter by category")
     category_filter.setMaximumWidth(230)
@@ -75,6 +91,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     items_by_id = HashTable[str, Row]()
     items_by_serial = HashTable[str, Row]()
     items_by_category = AVLTree[tuple[str, str, int], Row]()
+    names_by_prefix = Trie()
 
     def selected_item_id() -> int | None:
         """Return the selected row’s database ID, if any."""
@@ -156,47 +173,96 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             selected_index = category_filter.findData(selected_category)
             category_filter.setCurrentIndex(max(0, selected_index))
 
+    def name_suggestions(rows: list[Row], query: str) -> list[str]:
+        """Return distinct names from the ordered prefix results."""
+        suggestions: list[str] = []
+        query_key = query.casefold()
+        previous_key: str | None = None
+        for item in rows:
+            name = item["name"]
+            key = name.casefold()
+            if key != previous_key and key != query_key:
+                suggestions.append(name)
+                if len(suggestions) == completer.maxVisibleItems():
+                    break
+            previous_key = key
+        return suggestions
+
+    def search_items(query: str, category: str | None) -> list[Row]:
+        """Return exact matches first, followed by distinct prefix matches."""
+        exact = [
+            item
+            for item in exact_matches(query)
+            if category is None or item["category"].casefold() == category
+        ]
+        exact_ids = [item["item_id"] for item in exact]
+        prefix_rows: list[Row] = []
+
+        for item_id in names_by_prefix.search_prefix(query):
+            item = items_by_id.get(str(item_id))
+            if item is not None and (
+                category is None or item["category"].casefold() == category
+            ):
+                prefix_rows.append(item)
+
+        suggestion_model.setStringList(name_suggestions(prefix_rows, query))
+        return exact + [
+            item for item in prefix_rows if item["item_id"] not in exact_ids
+        ]
+
     def apply_filters() -> None:
         """Render rows satisfying the current search and category."""
         query = search_input.text().strip()
         category = category_filter.currentData()
 
         if query:
-            items = exact_matches(query)
-            if category is not None:
-                items = [
-                    item
-                    for item in items
-                    if item["category"].casefold() == category
-                ]
+            items = search_items(query, category)
         elif category is None:
             items = inventory
         else:
-            # A NUL after the category sorts before any longer category name.
+            # A NUL after the category bounds the range to that exact key.
             items = items_by_category.range_query(
                 (category, "", 0), (f"{category}\0", "", 0)
             )
 
+        if not query:
+            suggestion_model.setStringList([])
+
         no_matches_label.setVisible(bool(query or category) and not items)
         render_items(items)
+
+        if search_input.hasFocus() and suggestion_model.rowCount():
+            popup_rect = search_input.rect()
+            popup_rect.setWidth(min(popup_rect.width(), 360))
+            completer.complete(popup_rect)
+        else:
+            completion_popup.hide()
+
+    def use_suggestion(name: str) -> None:
+        search_input.setText(name)
+        completion_popup.hide()
 
     def refresh_items() -> None:
         """Reload the inventory and its indexes after an item or loan saves."""
         nonlocal inventory, items_by_id, items_by_serial, items_by_category
+        nonlocal names_by_prefix
         items_by_id = HashTable()
         items_by_serial = HashTable()
         items_by_name = AVLTree[tuple[str, int], Row]()
         items_by_category = AVLTree()
+        names_by_prefix = Trie()
 
         for item in list_items(db_path):
             item_id = item["item_id"]
-            name_key = item["name"].casefold()
+            name = item["name"]
+            name_key = name.casefold()
             category_key = item["category"].casefold()
             # The exact ID key matches the text in the visible ID column.
             items_by_id.insert(str(item_id), item)
             items_by_serial.insert(item["serial_no"], item)
             items_by_name.insert((name_key, item_id), item)
             items_by_category.insert((category_key, name_key, item_id), item)
+            names_by_prefix.insert(name, item_id)
 
         inventory = items_by_name.in_order_traversal()
         refresh_categories()
@@ -214,6 +280,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     table.itemSelectionChanged.connect(update_details)
     search_input.textChanged.connect(apply_filters)
+    completer.activated.connect(use_suggestion)
     category_filter.currentIndexChanged.connect(apply_filters)
 
     def add_inventory_item() -> None:
