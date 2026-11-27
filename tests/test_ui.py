@@ -293,6 +293,9 @@ class ApplicationTests(unittest.TestCase):
             loan_list = loans_group.findChild(QtWidgets.QListWidget)
             return_button = loans_group.findChild(QtWidgets.QPushButton)
             borrow_button = panel.findChild(QtWidgets.QPushButton)
+            search_input = window.findChild(QtWidgets.QLineEdit)
+            search_input.setText("DEMO-001")
+            self.assertEqual(table.rowCount(), 1)
             row_index = next(
                 index
                 for index in range(table.rowCount())
@@ -321,6 +324,8 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(table.item(row_index, 3).text(), "1")
             self.assertIn("Available: 1", details_label.text().splitlines())
             self.assertTrue(table.item(row_index, 1).isSelected())
+            self.assertEqual(table.rowCount(), 1)
+            self.assertEqual(search_input.text(), "DEMO-001")
 
         def use_dialog(dialog) -> None:
             title = dialog.windowTitle()
@@ -365,3 +370,93 @@ class ApplicationTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(returned[0], "Damaged")
         self.assertIsNotNone(returned[1])
+
+    def test_exact_search_matches_ids_serials_and_new_items(self) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="Multimeter",
+            category="Measurement",
+            manufacturer="Demo",
+            model="DM-100",
+            serial_no="LAB-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        meter_id = add_item(self.db_path, equipment)
+        caliper_id = add_item(
+            self.db_path,
+            replace(equipment, name="Caliper", serial_no=str(meter_id)),
+        )
+        supply_id = add_item(
+            self.db_path,
+            replace(equipment, name="Power Supply", serial_no="3"),
+        )
+
+        def use_window(window) -> None:
+            table = window.findChild(QtWidgets.QTableWidget)
+            search_input = window.findChild(QtWidgets.QLineEdit)
+            no_matches = next(
+                label
+                for label in window.findChildren(QtWidgets.QLabel)
+                if label.text() == "No matching items."
+            )
+
+            def displayed_ids() -> list[int]:
+                return [
+                    int(table.item(row, 1).text())
+                    for row in range(table.rowCount())
+                ]
+
+            self.assertEqual(table.rowCount(), 3)
+            self.assertFalse(no_matches.isVisible())
+
+            caliper_row = displayed_ids().index(caliper_id)
+            table.selectRow(caliper_row)
+            search_input.setText(str(caliper_id))
+            self.assertEqual(displayed_ids(), [caliper_id])
+            self.assertTrue(table.item(0, 1).isSelected())
+
+            search_input.setText(" LAB-001 ")
+            self.assertEqual(displayed_ids(), [meter_id])
+            self.assertEqual(table.selectedItems(), [])
+            search_input.setText(str(meter_id))
+            self.assertEqual(displayed_ids(), [meter_id, caliper_id])
+            search_input.setText(str(supply_id))
+            self.assertEqual(displayed_ids(), [supply_id])
+
+            search_input.setText("NEW-001")
+            self.assertEqual(table.rowCount(), 0)
+            self.assertTrue(no_matches.isVisible())
+            window.findChild(QtWidgets.QPushButton).click()
+            self.assertEqual(table.rowCount(), 1)
+            self.assertEqual(table.item(0, 2).text(), "Lab stand")
+            self.assertFalse(no_matches.isVisible())
+
+            search_input.clear()
+            self.assertEqual(table.rowCount(), 4)
+            self.assertFalse(no_matches.isVisible())
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Add Item")
+            fields = dialog.findChildren(
+                QtWidgets.QLineEdit,
+                options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly,
+            )
+            for field, value in zip(
+                fields,
+                ("Lab stand", "Lab", "Demo", "ST-1", "NEW-001", "Shelf A"),
+                strict=True,
+            ):
+                field.setText(value)
+
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            buttons.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            ).click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        self.run_app(use_window, use_dialog)

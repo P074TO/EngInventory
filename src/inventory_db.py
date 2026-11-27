@@ -126,7 +126,7 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
 
 
 def list_items(db_path: Path) -> list[sqlite3.Row]:
-    """Return inventory rows with availability and photo filenames.
+    """Return inventory rows with serials, availability, and photo filenames.
 
     Count active loans by item before joining the counts to the
     inventory. Without a supporting index, grouping m loan records
@@ -141,7 +141,8 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
             items.storage_location,
             items.image_filename,
             items.quantity - COALESCE(active_loans.loan_count, 0)
-                AS available_quantity
+                AS available_quantity,
+            items.serial_no
         FROM items
         LEFT JOIN (
             SELECT item_id, COUNT(*) AS loan_count
