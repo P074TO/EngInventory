@@ -20,6 +20,7 @@ from src.db import (
     list_items,
     return_item,
 )
+from src.loans_db import list_active_loans
 
 
 class StorageTests(unittest.TestCase):
@@ -131,3 +132,45 @@ class StorageTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[:2], ("00123", "Good"))
         self.assertIsNotNone(row[2])
+
+    def test_list_active_loans_filters_by_item_and_orders_by_due_date(
+        self,
+    ) -> None:
+        item_id = add_item(self.db_path, replace(self.draft, quantity=4))
+        other_item_id = add_item(
+            self.db_path, replace(self.draft, serial_no="DEMO-002")
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            purpose="Lab",
+            borrower_role="Student",
+            due_date=date(2026, 11, 30),
+        )
+
+        # Save the later due date first to distinguish order from insertion.
+        later_id = borrow_item(self.db_path, draft)
+        earlier = replace(draft, due_date=date(2026, 11, 28))
+        first_id = borrow_item(self.db_path, earlier)
+        second_id = borrow_item(self.db_path, earlier)
+        returned_id = borrow_item(self.db_path, earlier)
+        return_item(self.db_path, returned_id, "Good")
+        borrow_item(self.db_path, replace(earlier, item_id=other_item_id))
+
+        rows = list_active_loans(self.db_path, item_id)
+
+        self.assertEqual(
+            [row["loan_id"] for row in rows], [first_id, second_id, later_id]
+        )
+        self.assertEqual(rows[0]["borrower_id"], "00123")
+        self.assertEqual(rows[0]["borrower_name"], "Example Borrower")
+        self.assertEqual(rows[0]["due_date"], "2026-11-28")
+
+    def test_list_active_loans_returns_empty_for_an_item_without_loans(
+        self,
+    ) -> None:
+        item_id = add_item(self.db_path, self.draft)
+
+        self.assertEqual(list_active_loans(self.db_path, item_id), [])
+        self.assertEqual(list_active_loans(self.db_path, item_id + 1), [])

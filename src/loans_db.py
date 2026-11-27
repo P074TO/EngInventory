@@ -1,4 +1,4 @@
-"""Validate and record inventory loans and returns."""
+"""Read and record inventory loans and returns."""
 
 import sqlite3
 from contextlib import closing
@@ -113,6 +113,25 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
         connection.commit()
 
     return loan_id
+
+
+def list_active_loans(db_path: Path, item_id: int) -> list[sqlite3.Row]:
+    """Return open loans for one item, ordered by due date then loan ID.
+
+    Each row contains the loan ID, borrower ID, borrower name, and due date.
+    Without a supporting index, SQLite scans m loans and sorts k matches
+    in O(m + k log k) time. Fetching the rows uses O(k) Python space.
+    """
+    select_sql = """
+        SELECT loan_id, borrower_id, borrower_name, due_date
+        FROM loans
+        WHERE item_id = ? AND returned_at IS NULL
+        ORDER BY due_date, loan_id
+    """
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        return connection.execute(select_sql, (item_id,)).fetchall()
 
 
 def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
