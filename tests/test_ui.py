@@ -103,12 +103,12 @@ class ApplicationTests(unittest.TestCase):
             self.assertFalse(table.item(0, 0).icon().isNull())
             add_button.click()
             self.assertEqual(table.rowCount(), 2)
-            self.assertTrue(table.item(1, 0).icon().isNull())
+            self.assertTrue(table.item(0, 0).icon().isNull())
 
-            table.selectRow(0)
+            table.selectRow(1)
             self.assertTrue(details_label.text().startswith("Multimeter"))
             self.assertFalse(photo_label.pixmap().isNull())
-            table.selectRow(1)
+            table.selectRow(0)
             self.assertEqual(
                 details_label.text().splitlines(),
                 [
@@ -295,6 +295,9 @@ class ApplicationTests(unittest.TestCase):
             borrow_button = panel.findChild(QtWidgets.QPushButton)
             search_input = window.findChild(QtWidgets.QLineEdit)
             search_input.setText("DEMO-001")
+            category_filter = window.findChild(QtWidgets.QComboBox)
+            category_index = category_filter.findData("measurement")
+            category_filter.setCurrentIndex(category_index)
             self.assertEqual(table.rowCount(), 1)
             row_index = next(
                 index
@@ -326,6 +329,7 @@ class ApplicationTests(unittest.TestCase):
             self.assertTrue(table.item(row_index, 1).isSelected())
             self.assertEqual(table.rowCount(), 1)
             self.assertEqual(search_input.text(), "DEMO-001")
+            self.assertEqual(category_filter.currentData(), "measurement")
 
         def use_dialog(dialog) -> None:
             title = dialog.windowTitle()
@@ -433,6 +437,8 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(table.rowCount(), 1)
             self.assertEqual(table.item(0, 2).text(), "Lab stand")
             self.assertFalse(no_matches.isVisible())
+            category_filter = window.findChild(QtWidgets.QComboBox)
+            self.assertGreater(category_filter.findData("lab"), 0)
 
             search_input.clear()
             self.assertEqual(table.rowCount(), 4)
@@ -460,3 +466,104 @@ class ApplicationTests(unittest.TestCase):
             )
 
         self.run_app(use_window, use_dialog)
+
+    def test_avl_browse_sorts_and_combines_category_with_search(self) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="z meter",
+            category="Measurement",
+            manufacturer="Demo",
+            model="LAB",
+            serial_no="MEAS-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        meter = add_item(self.db_path, equipment)
+        supply = add_item(
+            self.db_path,
+            replace(
+                equipment,
+                name="Bench supply",
+                category="Power",
+                serial_no="PWR-001",
+            ),
+        )
+        first_caliper = add_item(
+            self.db_path,
+            replace(
+                equipment,
+                name="caliper",
+                category="measurement",
+                serial_no="MEAS-002",
+            ),
+        )
+        second_caliper = add_item(
+            self.db_path,
+            replace(equipment, name="Caliper", serial_no="MEAS-003"),
+        )
+        soldering_iron = add_item(
+            self.db_path,
+            replace(
+                equipment,
+                name="Soldering iron",
+                category="Power tools",
+                serial_no="TOOL-001",
+            ),
+        )
+
+        def use_window(window) -> None:
+            table = window.findChild(QtWidgets.QTableWidget)
+            category_filter = window.findChild(QtWidgets.QComboBox)
+            search_input = window.findChild(QtWidgets.QLineEdit)
+
+            def displayed_ids() -> list[int]:
+                return [
+                    int(table.item(row, 1).text())
+                    for row in range(table.rowCount())
+                ]
+
+            all_items = [
+                supply,
+                first_caliper,
+                second_caliper,
+                soldering_iron,
+                meter,
+            ]
+            self.assertEqual(displayed_ids(), all_items)
+            self.assertEqual(
+                [
+                    category_filter.itemData(i)
+                    for i in range(category_filter.count())
+                ],
+                [None, "measurement", "power", "power tools"],
+            )
+
+            category_filter.setCurrentIndex(category_filter.findData("power"))
+            self.assertEqual(displayed_ids(), [supply])
+            search_input.setText("TOOL-001")
+            self.assertEqual(displayed_ids(), [])
+            search_input.setText("PWR-001")
+            self.assertEqual(displayed_ids(), [supply])
+
+            search_input.clear()
+            category_filter.setCurrentIndex(
+                category_filter.findData("measurement")
+            )
+            self.assertEqual(
+                displayed_ids(), [first_caliper, second_caliper, meter]
+            )
+            search_input.setText(str(second_caliper))
+            self.assertEqual(displayed_ids(), [second_caliper])
+            table.selectRow(0)
+            search_input.clear()
+            self.assertTrue(table.item(1, 1).isSelected())
+            category_filter.setCurrentIndex(0)
+            self.assertEqual(displayed_ids(), all_items)
+            self.assertTrue(table.item(2, 1).isSelected())
+
+        def unexpected_dialog(dialog) -> None:
+            self.fail(f"Unexpected dialog: {dialog.windowTitle()}")
+
+        self.run_app(use_window, unexpected_dialog)

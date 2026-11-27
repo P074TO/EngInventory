@@ -5,6 +5,7 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
 from ..inventory_db import get_item, list_items
 from ..photos import get_thumbnail_path
@@ -15,8 +16,9 @@ from .item_details import create_item_details_panel
 def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     """Build the inventory window and populate its table.
 
-    Rendering n items takes O(n) time and space for bounded field
-    lengths, plus database access and thumbnail processing.
+    Building the indexes for n items takes O(n log n) time and O(n)
+    space for bounded fields. Rendering k matches takes O(k) time
+    and space, plus database access and thumbnail processing.
     """
     window = QtWidgets.QWidget()
 
@@ -28,6 +30,9 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     search_input.setPlaceholderText("Search by item ID or serial number")
     search_input.setAccessibleName("Search inventory")
     search_input.setClearButtonEnabled(True)
+    category_filter = QtWidgets.QComboBox()
+    category_filter.setAccessibleName("Filter by category")
+    category_filter.setMaximumWidth(230)
     no_matches_label = QtWidgets.QLabel("No matching items.")
     no_matches_label.hide()
 
@@ -61,6 +66,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     layout = QtWidgets.QVBoxLayout(window)
     toolbar = QtWidgets.QHBoxLayout()
     toolbar.addWidget(search_input, stretch=1)
+    toolbar.addWidget(category_filter)
     toolbar.addWidget(add_item_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
@@ -68,6 +74,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     inventory: list[Row] = []
     items_by_id = HashTable[str, Row]()
     items_by_serial = HashTable[str, Row]()
+    items_by_category = AVLTree[tuple[str, str, int], Row]()
 
     def selected_item_id() -> int | None:
         """Return the selected row’s database ID, if any."""
@@ -131,25 +138,69 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
         return matches
 
-    def apply_search() -> None:
+    def refresh_categories() -> None:
+        """Rebuild the dropdown and keep the selected category when possible."""
+        selected_category = category_filter.currentData()
+        with QtCore.QSignalBlocker(category_filter):
+            category_filter.clear()
+            category_filter.addItem("All categories", None)
+
+            previous_key: str | None = None
+            for item in items_by_category.in_order_traversal():
+                label = item["category"]
+                key = label.casefold()
+                if key != previous_key:
+                    category_filter.addItem(label, key)
+                    previous_key = key
+
+            selected_index = category_filter.findData(selected_category)
+            category_filter.setCurrentIndex(max(0, selected_index))
+
+    def apply_filters() -> None:
+        """Render rows satisfying the current search and category."""
         query = search_input.text().strip()
-        items = exact_matches(query) if query else inventory
-        no_matches_label.setVisible(bool(query) and not items)
+        category = category_filter.currentData()
+
+        if query:
+            items = exact_matches(query)
+            if category is not None:
+                items = [
+                    item
+                    for item in items
+                    if item["category"].casefold() == category
+                ]
+        elif category is None:
+            items = inventory
+        else:
+            # A NUL after the category sorts before any longer category name.
+            items = items_by_category.range_query(
+                (category, "", 0), (f"{category}\0", "", 0)
+            )
+
+        no_matches_label.setVisible(bool(query or category) and not items)
         render_items(items)
 
     def refresh_items() -> None:
         """Reload the inventory and its indexes after an item or loan saves."""
-        nonlocal inventory, items_by_id, items_by_serial
-        inventory = list_items(db_path)
+        nonlocal inventory, items_by_id, items_by_serial, items_by_category
         items_by_id = HashTable()
         items_by_serial = HashTable()
+        items_by_name = AVLTree[tuple[str, int], Row]()
+        items_by_category = AVLTree()
 
-        for item in inventory:
+        for item in list_items(db_path):
+            item_id = item["item_id"]
+            name_key = item["name"].casefold()
+            category_key = item["category"].casefold()
             # The exact ID key matches the text in the visible ID column.
-            items_by_id.insert(str(item["item_id"]), item)
+            items_by_id.insert(str(item_id), item)
             items_by_serial.insert(item["serial_no"], item)
+            items_by_name.insert((name_key, item_id), item)
+            items_by_category.insert((category_key, name_key, item_id), item)
 
-        apply_search()
+        inventory = items_by_name.in_order_traversal()
+        refresh_categories()
+        apply_filters()
 
     details_panel, show_item = create_item_details_panel(
         db_path, refresh_items
@@ -162,7 +213,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     layout.addWidget(splitter)
 
     table.itemSelectionChanged.connect(update_details)
-    search_input.textChanged.connect(apply_search)
+    search_input.textChanged.connect(apply_filters)
+    category_filter.currentIndexChanged.connect(apply_filters)
 
     def add_inventory_item() -> None:
         if open_add_item_dialog(window, db_path):
