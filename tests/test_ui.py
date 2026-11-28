@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
 from src.loans_db import list_active_loans, load_active_loan_list
 from src.main import main
+from src.waitlist_db import load_waitlist
 
 
 class ApplicationTests(unittest.TestCase):
@@ -681,3 +682,124 @@ class ApplicationTests(unittest.TestCase):
             self.fail(f"Unexpected dialog: {dialog.windowTitle()}")
 
         self.run_app(use_window, unexpected_dialog)
+
+    def test_join_waitlist_only_at_zero_and_updates_count_after_save(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="Multimeter",
+            category="Measurement",
+            manufacturer="Demo",
+            model="DM-100",
+            serial_no="DEMO-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=1,
+            date_acquired=date(2026, 11, 22),
+        )
+        item_id = add_item(self.db_path, equipment)
+        available_item_id = add_item(
+            self.db_path,
+            replace(equipment, name="Caliper", serial_no="DEMO-002"),
+        )
+        borrow_item(
+            self.db_path,
+            LoanDraft(
+                item_id=item_id,
+                borrower_id="00001",
+                borrower_name="Current Borrower",
+                borrower_role="Student",
+                purpose="Lab",
+                due_date=date(2026, 11, 30),
+            ),
+        )
+        attempts = []
+
+        def use_window(window) -> None:
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            buttons = {
+                button.text(): button
+                for button in panel.findChildren(QtWidgets.QPushButton)
+            }
+            borrow_button = buttons["Borrow"]
+            join_button = buttons["Join Waitlist"]
+            _, details_label = panel.findChildren(QtWidgets.QLabel)
+
+            def select_item(selected_id: int) -> int:
+                row = next(
+                    index
+                    for index in range(table.rowCount())
+                    if table.item(index, 1).text() == str(selected_id)
+                )
+                table.selectRow(row)
+                return row
+
+            self.assertFalse(join_button.isVisible())
+            select_item(available_item_id)
+            self.assertTrue(borrow_button.isEnabled())
+            self.assertFalse(join_button.isVisible())
+
+            row = select_item(item_id)
+            self.assertFalse(borrow_button.isVisible())
+            self.assertTrue(join_button.isVisible())
+            self.assertIn("Waiting: 0", details_label.text().splitlines())
+
+            join_button.click()
+            self.assertIn("Waiting: 0", details_label.text().splitlines())
+            self.assertTrue(load_waitlist(self.db_path, item_id).is_empty())
+
+            join_button.click()
+            self.assertIn("Waiting: 1", details_label.text().splitlines())
+            self.assertEqual(table.item(row, 3).text(), "0")
+            self.assertTrue(table.item(row, 1).isSelected())
+            self.assertEqual(panel.findChild(QtWidgets.QListWidget).count(), 1)
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(
+                dialog.windowTitle(), "Join Waitlist · Multimeter"
+            )
+            self.assertEqual(
+                dialog.parentWidget().windowTitle(), "EngInventory"
+            )
+            attempts.append(dialog.windowTitle())
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            if len(attempts) == 1:
+                buttons.button(
+                    QtWidgets.QDialogButtonBox.StandardButton.Cancel
+                ).click()
+                self.assertEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                )
+                return
+
+            save_button = buttons.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            )
+            save_button.click()
+            borrower_id, borrower_name = dialog.findChildren(
+                QtWidgets.QLineEdit
+            )
+            borrower_id.setText("00234")
+            borrower_name.setText("Example Waiter")
+            dialog.findChild(QtWidgets.QComboBox).setCurrentText("Student")
+            save_button.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            self.run_app(use_window, use_dialog)
+
+        self.assertEqual(len(attempts), 2)
+        warning.assert_called_once()
+        self.assertIn("Borrower id is required.", warning.call_args.args[2])
+        request = load_waitlist(self.db_path, item_id).front()
+        self.assertEqual(request["borrower_id"], "00234")
+        self.assertEqual(request["borrower_name"], "Example Waiter")
+        self.assertEqual(request["borrower_role"], "Student")
+        self.assertTrue(
+            load_waitlist(self.db_path, available_item_id).is_empty()
+        )

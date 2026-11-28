@@ -87,3 +87,12 @@ def load_waitlist(db_path: Path, item_id: int) -> Queue[sqlite3.Row]:
         for request in connection.execute(select_sql, (item_id,)):
             waitlist.enqueue(request)
     return waitlist
+
+
+def count_waitlist_requests(db_path: Path, item_id: int) -> int:
+    """Count the saved requests for one item using its waitlist index."""
+    select_sql = "SELECT COUNT(*) FROM waitlist_requests WHERE item_id = ?"
+    with closing(sqlite3.connect(db_path)) as connection:
+        row = connection.execute(select_sql, (item_id,)).fetchone()
+    assert row is not None
+    return row[0]

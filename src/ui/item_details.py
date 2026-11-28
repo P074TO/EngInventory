@@ -6,8 +6,10 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..waitlist_db import count_waitlist_requests
 from .borrow_dialog import open_borrow_dialog
 from .return_dialog import open_return_dialog
+from .waitlist_dialog import open_waitlist_dialog
 
 
 def create_item_details_panel(
@@ -30,6 +32,8 @@ def create_item_details_panel(
 
     borrow_button = QtWidgets.QPushButton("Borrow")
     borrow_button.setEnabled(False)
+    join_waitlist_button = QtWidgets.QPushButton("Join Waitlist")
+    join_waitlist_button.hide()
 
     loans_group = QtWidgets.QGroupBox("Active loans")
     loans_layout = QtWidgets.QVBoxLayout(loans_group)
@@ -43,6 +47,7 @@ def create_item_details_panel(
     details_layout.addWidget(photo_label)
     details_layout.addWidget(details_label)
     details_layout.addWidget(borrow_button)
+    details_layout.addWidget(join_waitlist_button)
     details_layout.addWidget(loans_group, stretch=1)
 
     selected_item: Row | None = None
@@ -67,13 +72,29 @@ def create_item_details_panel(
             entry.setData(loan_id_role, loan_id)
             loan_list.addItem(entry)
 
+    def show_details(item: Row) -> None:
+        """Refresh the item details and the waiting count."""
+        details = (
+            f"{item['name']}\n"
+            f"Quantity: {item['quantity']}\n"
+            f"Available: {item['available_quantity']}\n"
+            f"Condition: {item['condition']}\n"
+            f"Storage location: {item['storage_location']}"
+        )
+        waiting = count_waitlist_requests(db_path, item["item_id"])
+        if waiting or item["available_quantity"] <= 0:
+            details += f"\nWaiting: {waiting}"
+        details_label.setText(details)
+
     def show_item(item: Row | None) -> None:
         """Display the item or reset the panel on empty selection."""
         nonlocal selected_item
         selected_item = item
-        borrow_button.setEnabled(
-            item is not None and item["available_quantity"] > 0
-        )
+        out_of_stock = item is not None and item["available_quantity"] <= 0
+        borrow_button.setEnabled(item is not None and not out_of_stock)
+        borrow_button.setVisible(not out_of_stock)
+        join_waitlist_button.setEnabled(out_of_stock)
+        join_waitlist_button.setVisible(out_of_stock)
         show_active_loans(item["item_id"] if item is not None else None)
 
         if item is None:
@@ -81,13 +102,7 @@ def create_item_details_panel(
             details_label.setText(selection_prompt)
             return
 
-        details_label.setText(
-            f"{item['name']}\n"
-            f"Quantity: {item['quantity']}\n"
-            f"Available: {item['available_quantity']}\n"
-            f"Condition: {item['condition']}\n"
-            f"Storage location: {item['storage_location']}"
-        )
+        show_details(item)
 
         # Scale the original photo for the panel preview.
         image_filename = item["image_filename"]
@@ -115,6 +130,13 @@ def create_item_details_panel(
             if saved:
                 on_loan_changed(None)
 
+    def join_selected_waitlist() -> None:
+        item = selected_item
+        if item is not None and open_waitlist_dialog(
+            panel.window(), db_path, item["item_id"], item["name"]
+        ):
+            show_details(item)
+
     def update_return_button() -> None:
         return_button.setEnabled(bool(loan_list.selectedItems()))
 
@@ -128,6 +150,7 @@ def create_item_details_panel(
             on_loan_changed(loan_id)
 
     borrow_button.clicked.connect(borrow_selected_item)
+    join_waitlist_button.clicked.connect(join_selected_waitlist)
     loan_list.itemSelectionChanged.connect(update_return_button)
     return_button.clicked.connect(return_selected_loan)
     return panel, show_item
