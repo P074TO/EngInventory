@@ -266,9 +266,7 @@ class ApplicationTests(unittest.TestCase):
             ).fetchall()
         self.assertEqual(rows, [(1, "00123")])
 
-    def test_return_cancel_then_save_reopens_stock_for_the_selected_item(
-        self,
-    ) -> None:
+    def test_damaged_return_closes_loan_without_releasing_stock(self) -> None:
         init_db(self.db_path)
         equipment = ItemDraft(
             name="Multimeter",
@@ -314,6 +312,11 @@ class ApplicationTests(unittest.TestCase):
             loan_list = loans_group.findChild(QtWidgets.QListWidget)
             return_button = loans_group.findChild(QtWidgets.QPushButton)
             borrow_button = panel.findChild(QtWidgets.QPushButton)
+            waitlist_button = next(
+                button
+                for button in panel.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Join Waitlist"
+            )
             search_input = window.findChild(QtWidgets.QLineEdit)
             search_input.setText("DEMO-001")
             category_filter = window.findChild(QtWidgets.QComboBox)
@@ -344,9 +347,10 @@ class ApplicationTests(unittest.TestCase):
             return_button.click()
             self.assertEqual(loan_list.count(), 0)
             self.assertFalse(return_button.isEnabled())
-            self.assertTrue(borrow_button.isEnabled())
-            self.assertEqual(table.item(row_index, 3).text(), "1")
-            self.assertIn("Available: 1", details_label.text().splitlines())
+            self.assertFalse(borrow_button.isEnabled())
+            self.assertTrue(waitlist_button.isEnabled())
+            self.assertEqual(table.item(row_index, 3).text(), "0")
+            self.assertIn("Available: 0", details_label.text().splitlines())
             self.assertTrue(table.item(row_index, 1).isSelected())
             self.assertEqual(table.rowCount(), 1)
             self.assertEqual(search_input.text(), "DEMO-001")

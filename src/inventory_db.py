@@ -8,17 +8,22 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-_AVAILABLE_QUANTITY_SQL = """
-    items.quantity - (
+# A damaged or lost unit stays unavailable after its loan closes.
+_UNAVAILABLE_LOAN_SQL = (
+    "(returned_at IS NULL OR return_condition IN ('Damaged', 'Lost'))"
+)
+
+_AVAILABLE_QUANTITY_SQL = f"""
+    MAX(0, items.quantity - (
         SELECT COUNT(*)
         FROM loans
-        WHERE loans.item_id = items.item_id AND loans.returned_at IS NULL
+        WHERE loans.item_id = items.item_id AND {_UNAVAILABLE_LOAN_SQL}
     ) - (
         SELECT COUNT(*)
         FROM waitlist_requests
         WHERE waitlist_requests.item_id = items.item_id
           AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
-    )
+    ))
 """
 
 
@@ -141,12 +146,12 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
 def list_items(db_path: Path) -> list[sqlite3.Row]:
     """Return browse rows with category, serial, availability, and photo data.
 
-    Count active loans and Ready requests by item before joining them
+    Count unavailable units and Ready holds by item before joining them
     to the inventory. Without a supporting index, grouping m loan
     records can take O(m log m) time. Fetching n rows uses O(n)
     Python space.
     """
-    select_sql = """
+    select_sql = f"""
         SELECT
             items.item_id,
             items.name,
@@ -154,19 +159,19 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
             items.condition,
             items.storage_location,
             items.image_filename,
-            items.quantity
-                - COALESCE(active_loans.loan_count, 0)
+            MAX(0, items.quantity
+                - COALESCE(unavailable_loans.loan_count, 0)
                 - COALESCE(ready_requests.ready_count, 0)
-                AS available_quantity,
+            ) AS available_quantity,
             items.serial_no,
             items.category
         FROM items
         LEFT JOIN (
             SELECT item_id, COUNT(*) AS loan_count
             FROM loans
-            WHERE returned_at IS NULL
+            WHERE {_UNAVAILABLE_LOAN_SQL}
             GROUP BY item_id
-        ) AS active_loans ON active_loans.item_id = items.item_id
+        ) AS unavailable_loans ON unavailable_loans.item_id = items.item_id
         LEFT JOIN (
             SELECT item_id, COUNT(*) AS ready_count
             FROM waitlist_requests
@@ -199,9 +204,9 @@ def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
     """
     Return an item with its available quantity, or None if missing.
 
-    Subtract active loans and Ready holds from total stock. The item
-    and waitlist lookups use indexes. Counting active loans scans
-    the loans table with the current schema.
+    Subtract active loans, damaged and lost returns, and Ready holds.
+    The item and waitlist lookups use indexes. Counting unavailable
+    units scans the loans table with the current schema.
     """
     select_sql = f"""
         SELECT

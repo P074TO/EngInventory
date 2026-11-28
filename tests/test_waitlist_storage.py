@@ -226,7 +226,7 @@ class WaitlistStorageTests(unittest.TestCase):
             ],
         )
 
-    def test_damaged_or_lost_returns_leave_requests_waiting(self) -> None:
+    def test_damaged_or_lost_returns_keep_the_unit_unavailable(self) -> None:
         for condition in ("Damaged", "Lost"):
             with self.subTest(condition=condition):
                 item_id = add_item(
@@ -236,16 +236,83 @@ class WaitlistStorageTests(unittest.TestCase):
                 loan_id = borrow_item(
                     self.db_path, replace(self.loan, item_id=item_id)
                 )
-                request_id = join_waitlist(
-                    self.db_path, replace(self.request, item_id=item_id)
-                )
+                request = replace(self.request, item_id=item_id)
+                request_id = join_waitlist(self.db_path, request)
 
                 return_item(self.db_path, loan_id, condition)
+                init_db(self.db_path)
 
+                item = get_item(self.db_path, item_id)
+                assert item is not None
+                self.assertEqual(item["quantity"], 1)
+                self.assertEqual(item["available_quantity"], 0)
+                listed = next(
+                    row
+                    for row in list_items(self.db_path)
+                    if row["item_id"] == item_id
+                )
+                self.assertEqual(listed["available_quantity"], 0)
+                self.assertEqual(list_active_loans(self.db_path, item_id), [])
+                self.assertEqual(
+                    list_ready_requests(self.db_path, item_id), []
+                )
+                with self.assertRaisesRegex(
+                    ValueError, "No units are available"
+                ):
+                    borrow_item(
+                        self.db_path, replace(self.loan, item_id=item_id)
+                    )
+                join_waitlist(
+                    self.db_path, replace(request, borrower_id="00234")
+                )
                 self.assertEqual(
                     load_waitlist(self.db_path, item_id).front()["request_id"],
                     request_id,
                 )
+
+    def test_good_return_releases_a_unit_after_a_damaged_return(self) -> None:
+        item_id = add_item(
+            self.db_path,
+            replace(self.equipment, serial_no="DEMO-MIXED", quantity=2),
+        )
+        draft = replace(self.loan, item_id=item_id)
+        damaged_id = borrow_item(self.db_path, draft)
+        good_id = borrow_item(self.db_path, draft)
+
+        return_item(self.db_path, damaged_id, "Damaged")
+        with self.assertRaisesRegex(ValueError, "No units are available"):
+            borrow_item(self.db_path, draft)
+
+        return_item(self.db_path, good_id, "Good")
+        item = get_item(self.db_path, item_id)
+        assert item is not None
+        self.assertEqual(item["quantity"], 2)
+        self.assertEqual(item["available_quantity"], 1)
+        borrow_item(self.db_path, draft)
+        with self.assertRaisesRegex(ValueError, "No units are available"):
+            borrow_item(self.db_path, draft)
+
+    def test_older_overlapping_loans_cannot_show_negative_availability(
+        self,
+    ) -> None:
+        lost_id = self.borrow_last_unit()
+        return_item(self.db_path, lost_id, "Lost")
+        # Older versions let the only unit be borrowed again after a loss.
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "INSERT INTO loans (item_id, borrower_id, borrower_name, "
+                "purpose, borrower_role, due_date) "
+                "SELECT item_id, borrower_id, borrower_name, purpose, "
+                "borrower_role, due_date FROM loans WHERE loan_id = ?",
+                (lost_id,),
+            )
+            connection.commit()
+
+        item = get_item(self.db_path, self.item_id)
+        assert item is not None
+        self.assertEqual(item["available_quantity"], 0)
+        self.assertEqual(list_items(self.db_path)[0]["available_quantity"], 0)
+        self.assertEqual(len(list_active_loans(self.db_path, self.item_id)), 1)
 
     def test_failed_promotion_rolls_back_the_return(self) -> None:
         loan_id = self.borrow_last_unit()

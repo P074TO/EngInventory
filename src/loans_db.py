@@ -39,7 +39,7 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
 
     Raise ValueError for invalid input, a missing item, or no stock.
     With bounded input lengths, this takes O(log n + m) time for n items
-    and m loans. The active-loan count scans the table.
+    and m loans. Counting unavailable units scans the loans table.
     """
     values = _loan_values(draft)
 
@@ -212,7 +212,8 @@ def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
     Record a return and promote the first waiter if a Good unit is free.
 
     Raise ValueError for invalid input or a loan that is not active.
-    The return and any promotion commit together.
+    Damaged and Lost returns stay out of available stock. A Good return
+    and any resulting waitlist promotion commit together.
     """
     if type(loan_id) is not int or loan_id <= 0:
         raise ValueError("Loan ID must be a positive whole number")

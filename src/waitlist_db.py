@@ -23,7 +23,7 @@ def join_waitlist(db_path: Path, draft: WaitlistDraft) -> int:
     """Save a request for an unavailable item and return its request ID.
 
     Check stock and insert on the same connection with a write lock.
-    The active-loan count scans the loans table with the current schema.
+    Counting unavailable units scans the loans table with the current schema.
     """
     if type(draft.item_id) is not int or draft.item_id <= 0:
         raise ValueError("Item ID must be a positive whole number.")
