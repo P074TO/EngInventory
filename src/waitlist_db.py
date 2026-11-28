@@ -68,30 +68,61 @@ def join_waitlist(db_path: Path, draft: WaitlistDraft) -> int:
 
 
 def load_waitlist(db_path: Path, item_id: int) -> Queue[sqlite3.Row]:
-    """Build an item's queue from saved requests in arrival order.
+    """Build an item's queue from waiting requests in arrival order."""
+    with closing(sqlite3.connect(db_path)) as connection:
+        return _load_waitlist(connection, item_id)
 
-    The index finds the item in O(log n) time for n saved requests.
-    Enqueuing k matches takes O(k) time and space.
-    """
+
+def _load_waitlist(
+    connection: sqlite3.Connection, item_id: int
+) -> Queue[sqlite3.Row]:
+    """Scan the item's requests in index order and enqueue the waiting ones."""
     select_sql = """
         SELECT request_id, item_id, borrower_id, borrower_name,
                borrower_role, requested_at
         FROM waitlist_requests
-        WHERE item_id = ?
+        WHERE item_id = ? AND promotion_loan_id IS NULL
         ORDER BY request_id
     """
-
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
     waitlist = Queue[sqlite3.Row]()
-    with closing(sqlite3.connect(db_path)) as connection:
-        connection.row_factory = sqlite3.Row
-        for request in connection.execute(select_sql, (item_id,)):
-            waitlist.enqueue(request)
+    for request in cursor.execute(select_sql, (item_id,)):
+        waitlist.enqueue(request)
     return waitlist
 
 
+def promote_next_request(
+    connection: sqlite3.Connection, item_id: int, returned_loan_id: int
+) -> None:
+    """Reserve one available unit for the first waiter in the caller's transaction."""
+    waitlist = _load_waitlist(connection, item_id)
+    if waitlist.is_empty():
+        return
+
+    available = get_available_quantity(connection, item_id)
+    if available is None or available <= 0:
+        return
+
+    request = waitlist.dequeue()
+    update_sql = """
+        UPDATE waitlist_requests
+        SET promotion_loan_id = ?
+        WHERE request_id = ? AND promotion_loan_id IS NULL
+    """
+    cursor = connection.execute(
+        update_sql, (returned_loan_id, request["request_id"])
+    )
+    if cursor.rowcount != 1:
+        raise RuntimeError("The first waitlist request could not be reserved.")
+
+
 def count_waitlist_requests(db_path: Path, item_id: int) -> int:
-    """Count the saved requests for one item using its waitlist index."""
-    select_sql = "SELECT COUNT(*) FROM waitlist_requests WHERE item_id = ?"
+    """Count the requests still waiting for one item."""
+    select_sql = """
+        SELECT COUNT(*) FROM waitlist_requests
+        WHERE item_id = ? AND promotion_loan_id IS NULL
+    """
     with closing(sqlite3.connect(db_path)) as connection:
         row = connection.execute(select_sql, (item_id,)).fetchone()
     assert row is not None

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .dsa.linked_list import LinkedList
 from .inventory_db import get_available_quantity
+from .waitlist_db import promote_next_request
 
 
 @dataclass
@@ -132,10 +133,10 @@ def load_active_loan_list(db_path: Path) -> LinkedList[sqlite3.Row]:
 
 def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
     """
-    Mark an active loan as returned and record its condition.
+    Record a return and promote the first waiter if a Good unit is free.
 
     Raise ValueError for invalid input or a loan that is not active.
-    The primary-key update takes O(log m) time for m loans.
+    The return and any promotion commit together.
     """
     if type(loan_id) is not int or loan_id <= 0:
         raise ValueError("Loan ID must be a positive whole number")
@@ -156,8 +157,18 @@ def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Keep the returned unit from being borrowed before promotion.
+        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(update_sql, (condition, loan_id))
         if cursor.rowcount == 0:
             raise ValueError("Active loan not found.")
+
+        if condition == "Good":
+            returned_loan = connection.execute(
+                "SELECT item_id FROM loans WHERE loan_id = ?", (loan_id,)
+            ).fetchone()
+            assert returned_loan is not None
+            promote_next_request(connection, returned_loan[0], loan_id)
 
         connection.commit()

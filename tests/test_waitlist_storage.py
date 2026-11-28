@@ -8,9 +8,23 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
+from src.db import (
+    ItemDraft,
+    LoanDraft,
+    add_item,
+    borrow_item,
+    get_item,
+    init_db,
+    list_items,
+    return_item,
+)
 from src.loans_db import list_active_loans
-from src.waitlist_db import WaitlistDraft, join_waitlist, load_waitlist
+from src.waitlist_db import (
+    WaitlistDraft,
+    count_waitlist_requests,
+    join_waitlist,
+    load_waitlist,
+)
 
 
 class WaitlistStorageTests(unittest.TestCase):
@@ -39,19 +53,18 @@ class WaitlistStorageTests(unittest.TestCase):
             borrower_role=" Student ",
         )
 
+        self.loan = LoanDraft(
+            item_id=self.item_id,
+            borrower_id="00001",
+            borrower_name="Current Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 30),
+        )
+
     def borrow_last_unit(self) -> int:
         """Create the active loan that makes the fixture unavailable."""
-        return borrow_item(
-            self.db_path,
-            LoanDraft(
-                item_id=self.item_id,
-                borrower_id="00001",
-                borrower_name="Current Borrower",
-                borrower_role="Student",
-                purpose="Lab",
-                due_date=date(2026, 11, 30),
-            ),
-        )
+        return borrow_item(self.db_path, self.loan)
 
     def test_queue_is_per_item_and_survives_reopening(self) -> None:
         self.borrow_last_unit()
@@ -146,3 +159,149 @@ class WaitlistStorageTests(unittest.TestCase):
             [loan["loan_id"] for loan in list_active_loans(self.db_path)],
             [loan_id],
         )
+
+    def test_good_returns_promote_fifo_and_reserve_each_unit(self) -> None:
+        item_id = add_item(
+            self.db_path,
+            replace(self.equipment, serial_no="DEMO-004", quantity=2),
+        )
+        loan = replace(self.loan, item_id=item_id)
+        request = replace(self.request, item_id=item_id)
+        first_loan = borrow_item(self.db_path, loan)
+        second_loan = borrow_item(self.db_path, loan)
+
+        self.borrow_last_unit()
+        other_request = join_waitlist(self.db_path, self.request)
+        first_request = join_waitlist(self.db_path, request)
+        second_request = join_waitlist(
+            self.db_path, replace(request, borrower_id="00234")
+        )
+
+        return_item(self.db_path, first_loan, "Good")
+
+        self.assertEqual(count_waitlist_requests(self.db_path, item_id), 1)
+        self.assertEqual(
+            load_waitlist(self.db_path, item_id).front()["request_id"],
+            second_request,
+        )
+        with self.assertRaisesRegex(ValueError, "Active loan not found"):
+            return_item(self.db_path, first_loan, "Good")
+        with self.assertRaisesRegex(ValueError, "No units are available"):
+            borrow_item(self.db_path, loan)
+        item = get_item(self.db_path, item_id)
+        assert item is not None
+        self.assertEqual(item["quantity"], 2)
+        self.assertEqual(item["available_quantity"], 0)
+
+        return_item(self.db_path, second_loan, "Good")
+        init_db(self.db_path)
+
+        self.assertEqual(count_waitlist_requests(self.db_path, item_id), 0)
+        self.assertEqual(
+            load_waitlist(self.db_path, self.item_id).front()["request_id"],
+            other_request,
+        )
+        listed = next(
+            row
+            for row in list_items(self.db_path)
+            if row["item_id"] == item_id
+        )
+        self.assertEqual(listed["available_quantity"], 0)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            promotions = connection.execute(
+                "SELECT request_id, promotion_loan_id FROM waitlist_requests "
+                "ORDER BY request_id"
+            ).fetchall()
+        self.assertEqual(
+            promotions,
+            [
+                (other_request, None),
+                (first_request, first_loan),
+                (second_request, second_loan),
+            ],
+        )
+
+    def test_damaged_or_lost_returns_leave_requests_waiting(self) -> None:
+        for condition in ("Damaged", "Lost"):
+            with self.subTest(condition=condition):
+                item_id = add_item(
+                    self.db_path,
+                    replace(self.equipment, serial_no=f"DEMO-{condition}"),
+                )
+                loan_id = borrow_item(
+                    self.db_path, replace(self.loan, item_id=item_id)
+                )
+                request_id = join_waitlist(
+                    self.db_path, replace(self.request, item_id=item_id)
+                )
+
+                return_item(self.db_path, loan_id, condition)
+
+                self.assertEqual(
+                    load_waitlist(self.db_path, item_id).front()["request_id"],
+                    request_id,
+                )
+
+    def test_failed_promotion_rolls_back_the_return(self) -> None:
+        loan_id = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("""
+                CREATE TRIGGER reject_promotion
+                BEFORE UPDATE OF promotion_loan_id ON waitlist_requests
+                BEGIN
+                    SELECT RAISE(ABORT, 'Promotion blocked');
+                END
+            """)
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "Promotion blocked"
+        ):
+            return_item(self.db_path, loan_id, "Good")
+
+        active = list_active_loans(self.db_path, self.item_id)
+        self.assertEqual([loan["loan_id"] for loan in active], [loan_id])
+        self.assertEqual(
+            load_waitlist(self.db_path, self.item_id).front()["request_id"],
+            request_id,
+        )
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            row = connection.execute(
+                "SELECT returned_at, return_condition FROM loans WHERE loan_id = ?",
+                (loan_id,),
+            ).fetchone()
+            self.assertEqual(row, (None, None))
+            connection.execute("DROP TRIGGER reject_promotion")
+            connection.commit()
+
+        return_item(self.db_path, loan_id, "Good")
+        self.assertEqual(list_active_loans(self.db_path, self.item_id), [])
+        self.assertTrue(load_waitlist(self.db_path, self.item_id).is_empty())
+
+    def test_promotion_migration_preserves_saved_waitlist_requests(
+        self,
+    ) -> None:
+        loan_id = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "ALTER TABLE waitlist_requests DROP COLUMN promotion_loan_id"
+            )
+            connection.commit()
+
+        init_db(self.db_path)
+        init_db(self.db_path)
+
+        self.assertEqual(
+            load_waitlist(self.db_path, self.item_id).front()["request_id"],
+            request_id,
+        )
+        return_item(self.db_path, loan_id, "Good")
+        self.assertTrue(load_waitlist(self.db_path, self.item_id).is_empty())
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            row = connection.execute(
+                "SELECT promotion_loan_id FROM waitlist_requests WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+        self.assertEqual(row, (loan_id,))

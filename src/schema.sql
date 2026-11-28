@@ -59,7 +59,9 @@ CREATE TABLE IF NOT EXISTS waitlist_requests (
     CHECK (length(trim(borrower_name)) > 0),
   borrower_role TEXT NOT NULL
     CHECK (borrower_role IN ('Faculty', 'Student')),
-  requested_at TEXT NOT NULL DEFAULT (datetime('now'))
+  requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- A return ID marks this request Ready and reserves one unit.
+  promotion_loan_id INTEGER REFERENCES loans(loan_id)
 );
 
 CREATE INDEX IF NOT EXISTS waitlist_requests_by_item

@@ -8,6 +8,19 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
+_AVAILABLE_QUANTITY_SQL = """
+    items.quantity - (
+        SELECT COUNT(*)
+        FROM loans
+        WHERE loans.item_id = items.item_id AND loans.returned_at IS NULL
+    ) - (
+        SELECT COUNT(*)
+        FROM waitlist_requests
+        WHERE waitlist_requests.item_id = items.item_id
+          AND promotion_loan_id IS NOT NULL
+    )
+"""
+
 
 @dataclass
 class ItemDraft:
@@ -128,9 +141,10 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
 def list_items(db_path: Path) -> list[sqlite3.Row]:
     """Return browse rows with category, serial, availability, and photo data.
 
-    Count active loans by item before joining the counts to the
-    inventory. Without a supporting index, grouping m loan records
-    can take O(m log m) time. Fetching n rows uses O(n) Python space.
+    Count active loans and Ready requests by item before joining them
+    to the inventory. Without a supporting index, grouping m loan
+    records can take O(m log m) time. Fetching n rows uses O(n)
+    Python space.
     """
     select_sql = """
         SELECT
@@ -140,7 +154,9 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
             items.condition,
             items.storage_location,
             items.image_filename,
-            items.quantity - COALESCE(active_loans.loan_count, 0)
+            items.quantity
+                - COALESCE(active_loans.loan_count, 0)
+                - COALESCE(ready_requests.ready_count, 0)
                 AS available_quantity,
             items.serial_no,
             items.category
@@ -151,6 +167,12 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
             WHERE returned_at IS NULL
             GROUP BY item_id
         ) AS active_loans ON active_loans.item_id = items.item_id
+        LEFT JOIN (
+            SELECT item_id, COUNT(*) AS ready_count
+            FROM waitlist_requests
+            WHERE promotion_loan_id IS NOT NULL
+            GROUP BY item_id
+        ) AS ready_requests ON ready_requests.item_id = items.item_id
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
@@ -164,13 +186,8 @@ def get_available_quantity(
     connection: sqlite3.Connection, item_id: int
 ) -> int | None:
     """Read availability on the caller's connection, or None if missing."""
-    select_sql = """
-        SELECT items.quantity - (
-            SELECT COUNT(*)
-            FROM loans
-            WHERE loans.item_id = items.item_id
-              AND loans.returned_at IS NULL
-        )
+    select_sql = f"""
+        SELECT {_AVAILABLE_QUANTITY_SQL}
         FROM items
         WHERE items.item_id = ?
     """
@@ -182,11 +199,11 @@ def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
     """
     Return an item with its available quantity, or None if missing.
 
-    Available quantity is total stock minus the number of active loans.
-    The indexed item lookup and loan count take O(log n + m) time for
-    n inventory items and m loan records.
+    Subtract active loans and Ready holds from total stock. The item
+    and waitlist lookups use indexes. Counting active loans scans
+    the loans table with the current schema.
     """
-    select_sql = """
+    select_sql = f"""
         SELECT
             items.item_id,
             items.name,
@@ -194,12 +211,7 @@ def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
             items.condition,
             items.storage_location,
             items.image_filename,
-            items.quantity - (
-                SELECT COUNT(*)
-                FROM loans
-                WHERE loans.item_id = items.item_id
-                  AND loans.returned_at IS NULL
-            ) AS available_quantity
+            {_AVAILABLE_QUANTITY_SQL} AS available_quantity
         FROM items
         WHERE items.item_id = ?
     """
