@@ -160,6 +160,24 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
         return cursor.fetchall()
 
 
+def get_available_quantity(
+    connection: sqlite3.Connection, item_id: int
+) -> int | None:
+    """Read availability on the caller's connection, or None if missing."""
+    select_sql = """
+        SELECT items.quantity - (
+            SELECT COUNT(*)
+            FROM loans
+            WHERE loans.item_id = items.item_id
+              AND loans.returned_at IS NULL
+        )
+        FROM items
+        WHERE items.item_id = ?
+    """
+    row = connection.execute(select_sql, (item_id,)).fetchone()
+    return row[0] if row is not None else None
+
+
 def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
     """
     Return an item with its available quantity, or None if missing.

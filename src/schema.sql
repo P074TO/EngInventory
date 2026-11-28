@@ -48,3 +48,19 @@ CREATE TABLE IF NOT EXISTS loans (
   return_condition TEXT
     CHECK (return_condition IN('Good', 'Damaged', 'Lost'))
 );
+
+-- Request IDs preserve arrival order, even when timestamps are equal.
+CREATE TABLE IF NOT EXISTS waitlist_requests (
+  request_id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(item_id),
+  borrower_id TEXT NOT NULL
+    CHECK (length(trim(borrower_id)) > 0),
+  borrower_name TEXT NOT NULL
+    CHECK (length(trim(borrower_name)) > 0),
+  borrower_role TEXT NOT NULL
+    CHECK (borrower_role IN ('Faculty', 'Student')),
+  requested_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS waitlist_requests_by_item
+  ON waitlist_requests (item_id, request_id);

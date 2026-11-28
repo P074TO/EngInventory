@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from .dsa.linked_list import LinkedList
+from .inventory_db import get_available_quantity
 
 
 @dataclass
@@ -63,18 +64,6 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     else:
         raise ValueError("Due date must be a valid date.")
 
-    stock_sql = """
-        SELECT quantity
-        FROM items
-        WHERE item_id = ?
-        """
-
-    active_loans_sql = """
-        SELECT COUNT(*)
-        FROM loans
-        WHERE item_id = ? AND returned_at IS NULL
-        """
-
     insert_sql = """
         INSERT INTO loans (
             item_id, borrower_id, borrower_name, purpose, borrower_role,
@@ -88,26 +77,17 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
 
     with closing(sqlite3.connect(db_path)) as connection:
         # SQLite's foreign-key setting applies per connection.
-        cursor = connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON")
         # Lock before checking stock to protect the last available unit.
-        cursor.execute("BEGIN IMMEDIATE")
+        connection.execute("BEGIN IMMEDIATE")
 
-        cursor.execute(stock_sql, (item_id,))
-        stock_row = cursor.fetchone()
-        if stock_row is None:
+        available = get_available_quantity(connection, item_id)
+        if available is None:
             raise ValueError("Item not found.")
-        else:
-            total_stock = stock_row[0]
-
-        cursor.execute(active_loans_sql, (item_id,))
-        active_loans_row = cursor.fetchone()
-        active_loans = active_loans_row[0]
-
-        available = total_stock - active_loans
         if available <= 0:
             raise ValueError("No units are available for this item.")
 
-        cursor.execute(insert_sql, values)
+        cursor = connection.execute(insert_sql, values)
         loan_id = cursor.lastrowid
         if loan_id is None:
             raise RuntimeError("SQLite did not return a new loan ID.")
