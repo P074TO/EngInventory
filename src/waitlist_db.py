@@ -127,3 +127,17 @@ def count_waitlist_requests(db_path: Path, item_id: int) -> int:
         row = connection.execute(select_sql, (item_id,)).fetchone()
     assert row is not None
     return row[0]
+
+
+def list_ready_requests(db_path: Path, item_id: int) -> list[sqlite3.Row]:
+    """Return an item's uncollected reservations in request order."""
+    select_sql = """
+        SELECT request_id, borrower_name
+        FROM waitlist_requests
+        WHERE item_id = ?
+          AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
+        ORDER BY request_id
+    """
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        return connection.execute(select_sql, (item_id,)).fetchall()

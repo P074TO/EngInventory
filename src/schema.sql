@@ -61,7 +61,9 @@ CREATE TABLE IF NOT EXISTS waitlist_requests (
     CHECK (borrower_role IN ('Faculty', 'Student')),
   requested_at TEXT NOT NULL DEFAULT (datetime('now')),
   -- A return ID marks this request Ready and reserves one unit.
-  promotion_loan_id INTEGER REFERENCES loans(loan_id)
+  promotion_loan_id INTEGER REFERENCES loans(loan_id),
+  -- Pickup converts the hold into this active loan.
+  pickup_loan_id INTEGER REFERENCES loans(loan_id)
 );
 
 CREATE INDEX IF NOT EXISTS waitlist_requests_by_item

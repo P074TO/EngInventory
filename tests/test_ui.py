@@ -13,10 +13,17 @@ from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
-from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
+from src.db import (
+    ItemDraft,
+    LoanDraft,
+    add_item,
+    borrow_item,
+    init_db,
+    return_item,
+)
 from src.loans_db import list_active_loans, load_active_loan_list
 from src.main import main
-from src.waitlist_db import load_waitlist
+from src.waitlist_db import WaitlistDraft, join_waitlist, load_waitlist
 
 
 class ApplicationTests(unittest.TestCase):
@@ -301,7 +308,9 @@ class ApplicationTests(unittest.TestCase):
             table = splitter.widget(0)
             panel = splitter.widget(1)
             _, details_label = panel.findChildren(QtWidgets.QLabel)
-            loans_group = panel.findChild(QtWidgets.QGroupBox)
+            loans_group = panel.findChild(
+                QtWidgets.QGroupBox, "active_loan_group"
+            )
             loan_list = loans_group.findChild(QtWidgets.QListWidget)
             return_button = loans_group.findChild(QtWidgets.QPushButton)
             borrow_button = panel.findChild(QtWidgets.QPushButton)
@@ -803,3 +812,110 @@ class ApplicationTests(unittest.TestCase):
         self.assertTrue(
             load_waitlist(self.db_path, available_item_id).is_empty()
         )
+
+    def test_ready_pickup_cancels_or_creates_a_loan_for_matching_id(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        item_id = add_item(
+            self.db_path,
+            ItemDraft(
+                name="Multimeter",
+                category="Measurement",
+                manufacturer="Demo",
+                model="DM-100",
+                serial_no="DEMO-001",
+                condition="Good",
+                storage_location="Cabinet A",
+                quantity=1,
+                date_acquired=date(2026, 11, 22),
+            ),
+        )
+        original_loan = borrow_item(
+            self.db_path,
+            LoanDraft(
+                item_id=item_id,
+                borrower_id="00123",
+                borrower_name="First Borrower",
+                borrower_role="Student",
+                purpose="Lab",
+                due_date=date(2026, 11, 30),
+            ),
+        )
+        request_id = join_waitlist(
+            self.db_path,
+            WaitlistDraft(item_id, "00234", "Example Waiter", "Faculty"),
+        )
+        return_item(self.db_path, original_loan, "Good")
+        attempts = []
+
+        def use_window(window) -> None:
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            pickup_button = next(
+                button
+                for button in panel.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Pick Up"
+            )
+            ready = panel.findChild(QtWidgets.QComboBox)
+            active = panel.findChild(QtWidgets.QListWidget)
+            self.assertFalse(pickup_button.isVisible())
+
+            table.selectRow(0)
+            self.assertTrue(pickup_button.isVisible())
+            self.assertEqual(ready.currentData(), request_id)
+            self.assertIn("Example Waiter", ready.currentText())
+            self.assertEqual(table.item(0, 3).text(), "0")
+
+            pickup_button.click()
+            self.assertTrue(pickup_button.isVisible())
+            self.assertEqual(active.count(), 0)
+
+            pickup_button.click()
+            self.assertFalse(pickup_button.isVisible())
+            self.assertEqual(active.count(), 1)
+            self.assertIn("Example Waiter", active.item(0).text())
+            self.assertEqual(table.item(0, 3).text(), "0")
+            self.assertTrue(table.item(0, 1).isSelected())
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Pick Up · Multimeter")
+            self.assertEqual(
+                dialog.parentWidget().windowTitle(), "EngInventory"
+            )
+            attempts.append(dialog.windowTitle())
+            box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            if len(attempts) == 1:
+                box.button(
+                    QtWidgets.QDialogButtonBox.StandardButton.Cancel
+                ).click()
+                self.assertEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                )
+                return
+
+            borrower_id, purpose = dialog.findChildren(
+                QtWidgets.QLineEdit,
+                options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly,
+            )
+            borrower_id.setText("00000")
+            purpose.setText("Lab session")
+            save_button = box.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            )
+            save_button.click()
+            self.assertEqual(list_active_loans(self.db_path, item_id), [])
+
+            borrower_id.setText("00234")
+            save_button.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            self.run_app(use_window, use_dialog)
+
+        self.assertEqual(len(attempts), 2)
+        warning.assert_called_once()
+        self.assertIn("Borrower ID does not match", warning.call_args.args[2])

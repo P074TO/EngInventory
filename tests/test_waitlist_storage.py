@@ -18,11 +18,16 @@ from src.db import (
     list_items,
     return_item,
 )
-from src.loans_db import list_active_loans
+from src.loans_db import (
+    PickupDraft,
+    list_active_loans,
+    pick_up_waitlist_request,
+)
 from src.waitlist_db import (
     WaitlistDraft,
     count_waitlist_requests,
     join_waitlist,
+    list_ready_requests,
     load_waitlist,
 )
 
@@ -305,3 +310,103 @@ class WaitlistStorageTests(unittest.TestCase):
                 (request_id,),
             ).fetchone()
         self.assertEqual(row, (loan_id,))
+
+    def test_pickup_checks_identity_and_creates_one_loan(self) -> None:
+        returned_loan = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        pickup = PickupDraft(
+            request_id, "00123", "Laboratory session", date(2026, 12, 1)
+        )
+        with self.assertRaisesRegex(ValueError, "no longer ready"):
+            pick_up_waitlist_request(self.db_path, pickup)
+        return_item(self.db_path, returned_loan, "Good")
+
+        with self.assertRaisesRegex(ValueError, "Borrower ID does not match"):
+            pick_up_waitlist_request(
+                self.db_path, replace(pickup, borrower_id="00999")
+            )
+        self.assertEqual(list_active_loans(self.db_path, self.item_id), [])
+        self.assertEqual(
+            [
+                row["request_id"]
+                for row in list_ready_requests(self.db_path, self.item_id)
+            ],
+            [request_id],
+        )
+
+        loan_id = pick_up_waitlist_request(self.db_path, pickup)
+        with self.assertRaisesRegex(ValueError, "no longer ready"):
+            pick_up_waitlist_request(self.db_path, pickup)
+
+        self.assertEqual(list_ready_requests(self.db_path, self.item_id), [])
+        active = list_active_loans(self.db_path, self.item_id)
+        self.assertEqual([loan["loan_id"] for loan in active], [loan_id])
+        self.assertEqual(active[0]["borrower_id"], "00123")
+        self.assertEqual(active[0]["borrower_name"], "First Waiter")
+        self.assertEqual(active[0]["due_date"], "2026-12-01")
+        item = get_item(self.db_path, self.item_id)
+        assert item is not None
+        self.assertEqual(item["available_quantity"], 0)
+        self.assertEqual(list_items(self.db_path)[0]["available_quantity"], 0)
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            saved = connection.execute(
+                "SELECT promotion_loan_id, pickup_loan_id "
+                "FROM waitlist_requests WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+            loan = connection.execute(
+                "SELECT purpose, borrower_role FROM loans WHERE loan_id = ?",
+                (loan_id,),
+            ).fetchone()
+        self.assertEqual(saved, (returned_loan, loan_id))
+        self.assertEqual(loan, ("Laboratory session", "Student"))
+
+    def test_failed_pickup_rolls_back_the_new_loan(self) -> None:
+        loan_id = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        return_item(self.db_path, loan_id, "Good")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("""
+                CREATE TRIGGER reject_pickup
+                BEFORE UPDATE OF pickup_loan_id ON waitlist_requests
+                BEGIN
+                    SELECT RAISE(ABORT, 'Pickup blocked');
+                END
+            """)
+            connection.commit()
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "Pickup blocked"):
+            pick_up_waitlist_request(
+                self.db_path,
+                PickupDraft(request_id, "00123", "Lab", date(2026, 12, 1)),
+            )
+
+        self.assertEqual(list_active_loans(self.db_path, self.item_id), [])
+        self.assertEqual(
+            list_ready_requests(self.db_path, self.item_id)[0]["request_id"],
+            request_id,
+        )
+
+    def test_pickup_migration_preserves_a_ready_request(self) -> None:
+        loan_id = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        return_item(self.db_path, loan_id, "Good")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "ALTER TABLE waitlist_requests DROP COLUMN pickup_loan_id"
+            )
+            connection.commit()
+
+        init_db(self.db_path)
+        init_db(self.db_path)
+
+        self.assertEqual(
+            list_ready_requests(self.db_path, self.item_id)[0]["request_id"],
+            request_id,
+        )
+        pick_up_waitlist_request(
+            self.db_path,
+            PickupDraft(request_id, "00123", "Lab", date(2026, 12, 1)),
+        )
+        self.assertEqual(list_ready_requests(self.db_path, self.item_id), [])

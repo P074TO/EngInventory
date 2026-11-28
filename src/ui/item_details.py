@@ -6,8 +6,9 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..waitlist_db import count_waitlist_requests
+from ..waitlist_db import count_waitlist_requests, list_ready_requests
 from .borrow_dialog import open_borrow_dialog
+from .pickup_dialog import open_pickup_dialog
 from .return_dialog import open_return_dialog
 from .waitlist_dialog import open_waitlist_dialog
 
@@ -20,7 +21,7 @@ def create_item_details_panel(
     """Build the details panel and return its item display callback.
 
     Pass the returned loan ID to on_loan_changed after saving a return.
-    Pass None after saving a borrow so the list can be reloaded in order.
+    Pass None after saving a borrow or pickup so loans reload in order.
     """
     selection_prompt = "Select an item to view its details."
     panel = QtWidgets.QWidget()
@@ -36,6 +37,7 @@ def create_item_details_panel(
     join_waitlist_button.hide()
 
     loans_group = QtWidgets.QGroupBox("Active loans")
+    loans_group.setObjectName("active_loan_group")
     loans_layout = QtWidgets.QVBoxLayout(loans_group)
     loan_list = QtWidgets.QListWidget()
     return_button = QtWidgets.QPushButton("Return")
@@ -44,10 +46,24 @@ def create_item_details_panel(
     loans_layout.addWidget(return_button)
     loans_group.hide()
 
+    ready_group = QtWidgets.QGroupBox("Ready for pickup")
+    ready_layout = QtWidgets.QHBoxLayout(ready_group)
+    ready_requests = QtWidgets.QComboBox()
+    ready_requests.setAccessibleName("Ready requests")
+    ready_requests.setSizeAdjustPolicy(
+        QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+    ready_requests.setMinimumContentsLength(12)
+    pickup_button = QtWidgets.QPushButton("Pick Up")
+    ready_layout.addWidget(ready_requests, stretch=1)
+    ready_layout.addWidget(pickup_button)
+    ready_group.hide()
+
     details_layout.addWidget(photo_label)
     details_layout.addWidget(details_label)
     details_layout.addWidget(borrow_button)
     details_layout.addWidget(join_waitlist_button)
+    details_layout.addWidget(ready_group)
     details_layout.addWidget(loans_group, stretch=1)
 
     selected_item: Row | None = None
@@ -72,6 +88,21 @@ def create_item_details_panel(
             entry.setData(loan_id_role, loan_id)
             loan_list.addItem(entry)
 
+    def show_ready_requests(item_id: int | None) -> None:
+        """Show available pickups for the item and clear stale selections."""
+        ready_requests.clear()
+        requests = (
+            list_ready_requests(db_path, item_id)
+            if item_id is not None
+            else []
+        )
+        for request in requests:
+            request_id = request["request_id"]
+            ready_requests.addItem(
+                f"#{request_id} · {request['borrower_name']}", request_id
+            )
+        ready_group.setVisible(bool(requests))
+
     def show_details(item: Row) -> None:
         """Refresh the item details and the waiting count."""
         details = (
@@ -95,7 +126,9 @@ def create_item_details_panel(
         borrow_button.setVisible(not out_of_stock)
         join_waitlist_button.setEnabled(out_of_stock)
         join_waitlist_button.setVisible(out_of_stock)
-        show_active_loans(item["item_id"] if item is not None else None)
+        item_id = item["item_id"] if item is not None else None
+        show_active_loans(item_id)
+        show_ready_requests(item_id)
 
         if item is None:
             photo_label.clear()
@@ -137,6 +170,18 @@ def create_item_details_panel(
         ):
             show_details(item)
 
+    def pick_up_selected_request() -> None:
+        item = selected_item
+        request_id = ready_requests.currentData()
+        if (
+            item is not None
+            and type(request_id) is int
+            and open_pickup_dialog(
+                panel.window(), db_path, request_id, item["name"]
+            )
+        ):
+            on_loan_changed(None)
+
     def update_return_button() -> None:
         return_button.setEnabled(bool(loan_list.selectedItems()))
 
@@ -151,6 +196,7 @@ def create_item_details_panel(
 
     borrow_button.clicked.connect(borrow_selected_item)
     join_waitlist_button.clicked.connect(join_selected_waitlist)
+    pickup_button.clicked.connect(pick_up_selected_request)
     loan_list.itemSelectionChanged.connect(update_return_button)
     return_button.clicked.connect(return_selected_loan)
     return panel, show_item

@@ -45,9 +45,15 @@ def init_db(db_path: Path) -> None:
         waitlist_columns = connection.execute(
             "PRAGMA table_info(waitlist_requests)"
         ).fetchall()
-        if "promotion_loan_id" not in [row[1] for row in waitlist_columns]:
+        waitlist_column_names = [row[1] for row in waitlist_columns]
+        if "promotion_loan_id" not in waitlist_column_names:
             connection.execute(
                 "ALTER TABLE waitlist_requests ADD COLUMN "
                 "promotion_loan_id INTEGER REFERENCES loans(loan_id)"
+            )
+        if "pickup_loan_id" not in waitlist_column_names:
+            connection.execute(
+                "ALTER TABLE waitlist_requests ADD COLUMN "
+                "pickup_loan_id INTEGER REFERENCES loans(loan_id)"
             )
         connection.commit()

@@ -23,6 +23,16 @@ class LoanDraft:
     due_date: date
 
 
+@dataclass
+class PickupDraft:
+    """Hold the confirmation and loan details for a Ready request."""
+
+    request_id: int
+    borrower_id: str
+    purpose: str
+    due_date: date
+
+
 def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     """
     Record a loan for one available unit and return its ID.
@@ -31,6 +41,82 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     With bounded input lengths, this takes O(log n + m) time for n items
     and m loans. The active-loan count scans the table.
     """
+    values = _loan_values(draft)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        # SQLite's foreign-key setting applies per connection.
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Lock before checking stock to protect the last available unit.
+        connection.execute("BEGIN IMMEDIATE")
+
+        available = get_available_quantity(connection, draft.item_id)
+        if available is None:
+            raise ValueError("Item not found.")
+        if available <= 0:
+            raise ValueError("No units are available for this item.")
+
+        loan_id = _insert_loan(connection, values)
+
+        connection.commit()
+
+    return loan_id
+
+
+def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
+    """Convert one Ready hold to a loan for the matching borrower ID."""
+    if type(draft.request_id) is not int or draft.request_id <= 0:
+        raise ValueError("Request ID must be a positive whole number.")
+
+    borrower_id = (
+        draft.borrower_id.strip() if isinstance(draft.borrower_id, str) else ""
+    )
+    if not borrower_id:
+        raise ValueError("Borrower ID is required.")
+
+    select_sql = """
+        SELECT item_id, borrower_id, borrower_name, borrower_role
+        FROM waitlist_requests
+        WHERE request_id = ?
+          AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
+    """
+    update_sql = """
+        UPDATE waitlist_requests
+        SET pickup_loan_id = ?
+        WHERE request_id = ? AND pickup_loan_id IS NULL
+    """
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Protect the hold from a second pickup while creating the loan.
+        connection.execute("BEGIN IMMEDIATE")
+        request = connection.execute(
+            select_sql, (draft.request_id,)
+        ).fetchone()
+        if request is None:
+            raise ValueError("This request is no longer ready for pickup.")
+        if borrower_id != request["borrower_id"]:
+            raise ValueError("Borrower ID does not match this ready request.")
+
+        loan = LoanDraft(
+            item_id=request["item_id"],
+            borrower_id=request["borrower_id"],
+            borrower_name=request["borrower_name"],
+            borrower_role=request["borrower_role"],
+            purpose=draft.purpose,
+            due_date=draft.due_date,
+        )
+        loan_id = _insert_loan(connection, _loan_values(loan))
+        cursor = connection.execute(update_sql, (loan_id, draft.request_id))
+        if cursor.rowcount != 1:
+            raise RuntimeError("The pickup could not be recorded.")
+        connection.commit()
+
+    return loan_id
+
+
+def _loan_values(draft: LoanDraft) -> dict[str, object]:
+    """Validate loan inputs and prepare values for SQLite."""
     item_id = draft.item_id
 
     if type(item_id) is not int or item_id <= 0:
@@ -64,7 +150,13 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
         values["due_date"] = draft.due_date.isoformat()
     else:
         raise ValueError("Due date must be a valid date.")
+    return values
 
+
+def _insert_loan(
+    connection: sqlite3.Connection, values: dict[str, object]
+) -> int:
+    """Insert a validated loan on the caller's connection."""
     insert_sql = """
         INSERT INTO loans (
             item_id, borrower_id, borrower_name, purpose, borrower_role,
@@ -75,26 +167,10 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
             :due_date
         )
         """
-
-    with closing(sqlite3.connect(db_path)) as connection:
-        # SQLite's foreign-key setting applies per connection.
-        connection.execute("PRAGMA foreign_keys = ON")
-        # Lock before checking stock to protect the last available unit.
-        connection.execute("BEGIN IMMEDIATE")
-
-        available = get_available_quantity(connection, item_id)
-        if available is None:
-            raise ValueError("Item not found.")
-        if available <= 0:
-            raise ValueError("No units are available for this item.")
-
-        cursor = connection.execute(insert_sql, values)
-        loan_id = cursor.lastrowid
-        if loan_id is None:
-            raise RuntimeError("SQLite did not return a new loan ID.")
-
-        connection.commit()
-
+    cursor = connection.execute(insert_sql, values)
+    loan_id = cursor.lastrowid
+    if loan_id is None:
+        raise RuntimeError("SQLite did not return a new loan ID.")
     return loan_id
 
 

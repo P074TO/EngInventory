@@ -17,7 +17,7 @@ _AVAILABLE_QUANTITY_SQL = """
         SELECT COUNT(*)
         FROM waitlist_requests
         WHERE waitlist_requests.item_id = items.item_id
-          AND promotion_loan_id IS NOT NULL
+          AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
     )
 """
 
@@ -170,7 +170,7 @@ def list_items(db_path: Path) -> list[sqlite3.Row]:
         LEFT JOIN (
             SELECT item_id, COUNT(*) AS ready_count
             FROM waitlist_requests
-            WHERE promotion_loan_id IS NOT NULL
+            WHERE promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
             GROUP BY item_id
         ) AS ready_requests ON ready_requests.item_id = items.item_id
     """
