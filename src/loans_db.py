@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 
+from .dsa.linked_list import LinkedList
+
 
 @dataclass
 class LoanDraft:
@@ -115,23 +117,37 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     return loan_id
 
 
-def list_active_loans(db_path: Path, item_id: int) -> list[sqlite3.Row]:
-    """Return open loans for one item, ordered by due date then loan ID.
+def list_active_loans(
+    db_path: Path, item_id: int | None = None
+) -> list[sqlite3.Row]:
+    """Return open loans ordered by due date, then loan ID.
 
-    Each row contains the loan ID, borrower ID, borrower name, and due date.
+    When item_id is provided, return only that item's open loans.
     Without a supporting index, SQLite scans m loans and sorts k matches
     in O(m + k log k) time. Fetching the rows uses O(k) Python space.
     """
     select_sql = """
-        SELECT loan_id, borrower_id, borrower_name, due_date
+        SELECT loan_id, borrower_id, borrower_name, due_date, item_id
         FROM loans
-        WHERE item_id = ? AND returned_at IS NULL
-        ORDER BY due_date, loan_id
+        WHERE returned_at IS NULL
     """
+    parameters: tuple[int, ...] = ()
+    if item_id is not None:
+        select_sql += " AND item_id = ?"
+        parameters = (item_id,)
+    select_sql += " ORDER BY due_date, loan_id"
 
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
-        return connection.execute(select_sql, (item_id,)).fetchall()
+        return connection.execute(select_sql, parameters).fetchall()
+
+
+def load_active_loan_list(db_path: Path) -> LinkedList[sqlite3.Row]:
+    """Load a linked list of saved open loans in due-date order."""
+    active_loans = LinkedList[sqlite3.Row]()
+    for loan in list_active_loans(db_path):
+        active_loans.insert(loan["loan_id"], loan)
+    return active_loans
 
 
 def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:

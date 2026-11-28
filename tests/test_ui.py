@@ -14,7 +14,7 @@ from unittest.mock import patch
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from src.db import ItemDraft, LoanDraft, add_item, borrow_item, init_db
-from src.loans_db import list_active_loans
+from src.loans_db import list_active_loans, load_active_loan_list
 from src.main import main
 
 
@@ -176,6 +176,7 @@ class ApplicationTests(unittest.TestCase):
             table = splitter.widget(0)
             panel = splitter.widget(1)
             borrow_button = panel.findChild(QtWidgets.QPushButton)
+            active_loans = panel.findChild(QtWidgets.QListWidget)
             self.assertFalse(borrow_button.isEnabled())
             window.findChild(QtWidgets.QPushButton).click()
             table.selectRow(0)
@@ -184,12 +185,15 @@ class ApplicationTests(unittest.TestCase):
 
             borrow_button.click()
             self.assertEqual(table.item(0, 3).text(), "1")
+            self.assertEqual(active_loans.count(), 0)
             self.assertIn("Available: 1", details_label.text().splitlines())
             self.assertTrue(borrow_button.isEnabled())
             self.assertTrue(table.item(0, 1).isSelected())
 
             borrow_button.click()
             self.assertEqual(table.item(0, 3).text(), "0")
+            self.assertEqual(active_loans.count(), 1)
+            self.assertIn("Example Borrower", active_loans.item(0).text())
             details = details_label.text().splitlines()
             self.assertIn("Quantity: 1", details)
             self.assertIn("Available: 0", details)
@@ -236,9 +240,16 @@ class ApplicationTests(unittest.TestCase):
                 dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
             )
 
-        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch(
+                "src.ui.inventory_window.load_active_loan_list",
+                wraps=load_active_loan_list,
+            ) as load_loans,
+        ):
             self.run_app(borrow_from_panel, use_dialog)
 
+        self.assertEqual(load_loans.call_count, 2)
         self.assertEqual(len(borrow_attempts), 2)
         warning.assert_not_called()
         with closing(sqlite3.connect(self.db_path)) as connection:
@@ -331,6 +342,11 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(search_input.text(), "DEMO-001")
             self.assertEqual(category_filter.currentData(), "measurement")
 
+            search_input.setText("DEMO-002")
+            table.selectRow(0)
+            self.assertEqual(loan_list.count(), 1)
+            self.assertIn("Other Borrower", loan_list.item(0).text())
+
         def use_dialog(dialog) -> None:
             title = dialog.windowTitle()
             self.assertEqual(title, f"Return loan #{loan_id}")
@@ -357,9 +373,16 @@ class ApplicationTests(unittest.TestCase):
                 dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
             )
 
-        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch(
+                "src.ui.inventory_window.load_active_loan_list",
+                wraps=load_active_loan_list,
+            ) as load_loans,
+        ):
             self.run_app(use_window, use_dialog)
 
+        load_loans.assert_called_once_with(self.db_path)
         self.assertEqual(len(return_attempts), 2)
         warning.assert_not_called()
         self.assertEqual(list_active_loans(self.db_path, item_id), [])

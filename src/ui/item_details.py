@@ -6,17 +6,19 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..loans_db import list_active_loans
 from .borrow_dialog import open_borrow_dialog
 from .return_dialog import open_return_dialog
 
 
 def create_item_details_panel(
-    db_path: Path, on_loan_changed: Callable[[], None]
+    db_path: Path,
+    active_loans_for_item: Callable[[int], list[Row]],
+    on_loan_changed: Callable[[int | None], None],
 ) -> tuple[QtWidgets.QWidget, Callable[[Row | None], None]]:
     """Build the details panel and return its item display callback.
 
-    Call on_loan_changed after a borrow or return is saved.
+    Pass the returned loan ID to on_loan_changed after saving a return.
+    Pass None after saving a borrow so the list can be reloaded in order.
     """
     selection_prompt = "Select an item to view its details."
     panel = QtWidgets.QWidget()
@@ -54,7 +56,7 @@ def create_item_details_panel(
         if item_id is None:
             return
 
-        loans = list_active_loans(db_path, item_id)
+        loans = active_loans_for_item(item_id)
         loans_group.setTitle(f"Active loans ({len(loans)})")
         for loan in loans:
             loan_id = loan["loan_id"]
@@ -111,7 +113,7 @@ def create_item_details_panel(
                 selected_item["name"],
             )
             if saved:
-                on_loan_changed()
+                on_loan_changed(None)
 
     def update_return_button() -> None:
         return_button.setEnabled(bool(loan_list.selectedItems()))
@@ -123,7 +125,7 @@ def create_item_details_panel(
 
         loan_id = selection[0].data(loan_id_role)
         if open_return_dialog(panel.window(), db_path, loan_id):
-            on_loan_changed()
+            on_loan_changed(loan_id)
 
     borrow_button.clicked.connect(borrow_selected_item)
     loan_list.itemSelectionChanged.connect(update_return_button)

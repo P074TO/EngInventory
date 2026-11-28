@@ -9,6 +9,7 @@ from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
 from ..dsa.trie import Trie
 from ..inventory_db import get_item, list_items
+from ..loans_db import load_active_loan_list
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
@@ -93,6 +94,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     items_by_serial = HashTable[str, Row]()
     items_by_category = AVLTree[tuple[str, str, int], Row]()
     names_by_prefix = Trie()
+    active_loans = load_active_loan_list(db_path)
 
     def selected_item_id() -> int | None:
         """Return the selected row’s database ID, if any."""
@@ -276,8 +278,26 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         refresh_categories()
         apply_filters()
 
+    def active_loans_for_item(item_id: int) -> list[Row]:
+        """Read one item's open loans from the shared list in due-date order."""
+        return [
+            loan
+            for loan in active_loans.traverse()
+            if loan["item_id"] == item_id
+        ]
+
+    def refresh_after_loan_change(returned_loan_id: int | None) -> None:
+        """Update the active list after a committed loan change."""
+        nonlocal active_loans
+        # A new loan can be due before loans already in the list.
+        if returned_loan_id is None or not active_loans.remove(
+            returned_loan_id
+        ):
+            active_loans = load_active_loan_list(db_path)
+        refresh_items()
+
     details_panel, show_item = create_item_details_panel(
-        db_path, refresh_items
+        db_path, active_loans_for_item, refresh_after_loan_change
     )
 
     splitter = QtWidgets.QSplitter()
