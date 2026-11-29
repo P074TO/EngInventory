@@ -2,10 +2,11 @@
 
 import sqlite3
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
 
+from .accounts_db import Account, borrower_account, borrower_scope
 from .dsa.linked_list import LinkedList
 from .dsa.min_heap import MinHeap
 from .inventory_db import get_available_quantity, get_stock_balance
@@ -34,7 +35,9 @@ class PickupDraft:
     due_date: date
 
 
-def borrow_item(db_path: Path, draft: LoanDraft) -> int:
+def borrow_item(
+    db_path: Path, draft: LoanDraft, *, actor: Account | None = None
+) -> int:
     """
     Record a loan for one available unit and return its ID.
 
@@ -42,13 +45,25 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     With bounded input lengths, this takes O(log n + m) time for n items
     and m loans. Counting unavailable units scans the loans table.
     """
-    values = _loan_values(draft)
-
     with closing(sqlite3.connect(db_path)) as connection:
         # SQLite's foreign-key setting applies per connection.
         connection.execute("PRAGMA foreign_keys = ON")
         # Lock before checking stock to protect the last available unit.
         connection.execute("BEGIN IMMEDIATE")
+        owner = borrower_account(
+            connection, actor, draft.borrower_id, draft.borrower_role
+        )
+        if owner is not None:
+            draft = replace(
+                draft,
+                borrower_id=owner.school_id or "",
+                borrower_name=owner.display_name,
+                borrower_role=owner.role,
+            )
+        values = _loan_values(draft)
+        values["owner_account_id"] = (
+            owner.account_id if owner is not None else None
+        )
 
         available = get_available_quantity(connection, draft.item_id)
         if available is None:
@@ -63,7 +78,9 @@ def borrow_item(db_path: Path, draft: LoanDraft) -> int:
     return loan_id
 
 
-def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
+def pick_up_waitlist_request(
+    db_path: Path, draft: PickupDraft, *, actor: Account | None = None
+) -> int:
     """Convert one Ready hold to a loan for the matching borrower ID."""
     if type(draft.request_id) is not int or draft.request_id <= 0:
         raise ValueError("Request ID must be a positive whole number.")
@@ -71,11 +88,12 @@ def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
     borrower_id = (
         draft.borrower_id.strip() if isinstance(draft.borrower_id, str) else ""
     )
-    if not borrower_id:
+    owner_id = borrower_scope(actor)
+    if owner_id is None and not borrower_id:
         raise ValueError("Borrower ID is required.")
 
     select_sql = """
-        SELECT item_id, borrower_id, borrower_name, borrower_role
+        SELECT item_id, borrower_id, borrower_name, borrower_role, owner_account_id
         FROM waitlist_requests
         WHERE request_id = ?
           AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
@@ -94,9 +112,11 @@ def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
         request = connection.execute(
             select_sql, (draft.request_id,)
         ).fetchone()
-        if request is None:
+        if request is None or (
+            owner_id is not None and request["owner_account_id"] != owner_id
+        ):
             raise ValueError("This request is no longer ready for pickup.")
-        if borrower_id != request["borrower_id"]:
+        if owner_id is None and borrower_id != request["borrower_id"]:
             raise ValueError("Borrower ID does not match this ready request.")
 
         # Older reservations can exceed the Good units still in circulation.
@@ -114,7 +134,9 @@ def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
             purpose=draft.purpose,
             due_date=draft.due_date,
         )
-        loan_id = _insert_loan(connection, _loan_values(loan))
+        values = _loan_values(loan)
+        values["owner_account_id"] = request["owner_account_id"]
+        loan_id = _insert_loan(connection, values)
         cursor = connection.execute(update_sql, (loan_id, draft.request_id))
         if cursor.rowcount != 1:
             raise RuntimeError("The pickup could not be recorded.")
@@ -168,11 +190,11 @@ def _insert_loan(
     insert_sql = """
         INSERT INTO loans (
             item_id, borrower_id, borrower_name, purpose, borrower_role,
-            due_date
+            due_date, owner_account_id
         )
         VALUES (
             :item_id, :borrower_id, :borrower_name, :purpose, :borrower_role,
-            :due_date
+            :due_date, :owner_account_id
         )
         """
     cursor = connection.execute(insert_sql, values)
@@ -183,7 +205,10 @@ def _insert_loan(
 
 
 def list_active_loans(
-    db_path: Path, item_id: int | None = None
+    db_path: Path,
+    item_id: int | None = None,
+    *,
+    owner_account_id: int | None = None,
 ) -> list[sqlite3.Row]:
     """Return open loans ordered by due date, then loan ID.
 
@@ -200,6 +225,9 @@ def list_active_loans(
     if item_id is not None:
         select_sql += " AND item_id = ?"
         parameters = (item_id,)
+    if owner_account_id is not None:
+        select_sql += " AND owner_account_id = ?"
+        parameters += (owner_account_id,)
     select_sql += " ORDER BY due_date, loan_id"
 
     with closing(sqlite3.connect(db_path)) as connection:
@@ -260,15 +288,23 @@ def list_overdue_loans(db_path: Path, today: date) -> list[sqlite3.Row]:
     return ordered
 
 
-def load_active_loan_list(db_path: Path) -> LinkedList[sqlite3.Row]:
+def load_active_loan_list(
+    db_path: Path, *, owner_account_id: int | None = None
+) -> LinkedList[sqlite3.Row]:
     """Load a linked list of saved open loans in due-date order."""
     active_loans = LinkedList[sqlite3.Row]()
-    for loan in list_active_loans(db_path):
+    for loan in list_active_loans(db_path, owner_account_id=owner_account_id):
         active_loans.insert(loan["loan_id"], loan)
     return active_loans
 
 
-def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
+def return_item(
+    db_path: Path,
+    loan_id: int,
+    return_condition: str,
+    *,
+    actor: Account | None = None,
+) -> None:
     """
     Record a return and promote the first waiter if a Good unit is free.
 
@@ -292,13 +328,17 @@ def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
         UPDATE loans
         SET returned_at = datetime('now'), return_condition = ?
         WHERE loan_id = ? AND returned_at IS NULL
+          AND (? IS NULL OR owner_account_id = ?)
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         # Keep the returned unit from being borrowed before promotion.
         connection.execute("BEGIN IMMEDIATE")
-        cursor = connection.execute(update_sql, (condition, loan_id))
+        owner_id = borrower_scope(actor)
+        cursor = connection.execute(
+            update_sql, (condition, loan_id, owner_id, owner_id)
+        )
         if cursor.rowcount == 0:
             raise ValueError("Active loan not found.")
 

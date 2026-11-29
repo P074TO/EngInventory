@@ -5,11 +5,16 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
+from ..accounts_db import Account
 from ..loans_db import PickupDraft, pick_up_waitlist_request
 
 
 def open_pickup_dialog(
-    parent: QtWidgets.QWidget, db_path: Path, request_id: int, name: str
+    parent: QtWidgets.QWidget,
+    db_path: Path,
+    request_id: int,
+    name: str,
+    actor: Account,
 ) -> bool:
     """Record a pickup and return whether it was saved."""
     dialog = QtWidgets.QDialog(parent)
@@ -18,6 +23,10 @@ def open_pickup_dialog(
 
     borrower_id_input = QtWidgets.QLineEdit()
     layout.addRow("Borrower ID", borrower_id_input)
+
+    if actor.role != "Admin":
+        borrower_id_input.setText(actor.school_id or "")
+        borrower_id_input.setReadOnly(True)
     purpose_input = QtWidgets.QLineEdit()
     layout.addRow("Purpose", purpose_input)
     due_date_input = QtWidgets.QDateEdit(QtCore.QDate.currentDate())
@@ -41,7 +50,7 @@ def open_pickup_dialog(
             due_date=date(selected.year(), selected.month(), selected.day()),
         )
         try:
-            pick_up_waitlist_request(db_path, draft)
+            pick_up_waitlist_request(db_path, draft, actor=actor)
         except ValueError as error:
             QtWidgets.QMessageBox.warning(
                 dialog, "Could not pick up", str(error)

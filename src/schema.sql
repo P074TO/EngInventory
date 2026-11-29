@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS loans (
   -- A loan stays active while returned_at is NULL.
   returned_at TEXT,
   return_condition TEXT
-    CHECK (return_condition IN('Good', 'Damaged', 'Lost'))
+    CHECK (return_condition IN('Good', 'Damaged', 'Lost')),
+  owner_account_id INTEGER REFERENCES accounts(account_id)
 );
 
 -- Request IDs preserve arrival order, even when timestamps are equal.
@@ -63,7 +64,8 @@ CREATE TABLE IF NOT EXISTS waitlist_requests (
   -- A return ID marks this request Ready and reserves one unit.
   promotion_loan_id INTEGER REFERENCES loans(loan_id),
   -- Pickup converts the hold into this active loan.
-  pickup_loan_id INTEGER REFERENCES loans(loan_id)
+  pickup_loan_id INTEGER REFERENCES loans(loan_id),
+  owner_account_id INTEGER REFERENCES accounts(account_id)
 );
 
 CREATE INDEX IF NOT EXISTS waitlist_requests_by_item

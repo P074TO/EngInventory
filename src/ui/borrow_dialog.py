@@ -5,11 +5,16 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
+from ..accounts_db import Account
 from ..loans_db import LoanDraft, borrow_item
 
 
 def open_borrow_dialog(
-    parent: QtWidgets.QWidget, db_path: Path, item_id: int, name: str
+    parent: QtWidgets.QWidget,
+    db_path: Path,
+    item_id: int,
+    name: str,
+    actor: Account,
 ) -> bool:
     """Open the borrow form and return whether a loan was saved."""
     borrow_dialog = QtWidgets.QDialog(parent)
@@ -26,6 +31,14 @@ def open_borrow_dialog(
     borrower_role_input = QtWidgets.QComboBox()
     borrower_role_input.addItems(["Faculty", "Student"])
     borrow_dialog_layout.addRow("Borrower Role", borrower_role_input)
+
+    if actor.role != "Admin":
+        borrower_id_input.setText(actor.school_id or "")
+        borrower_id_input.setReadOnly(True)
+        borrower_name_input.setText(actor.display_name)
+        borrower_name_input.setReadOnly(True)
+        borrower_role_input.setCurrentText(actor.role)
+        borrower_role_input.setEnabled(False)
 
     purpose_input = QtWidgets.QLineEdit()
     borrow_dialog_layout.addRow("Purpose", purpose_input)
@@ -58,7 +71,7 @@ def open_borrow_dialog(
         )
 
         try:
-            borrow_item(db_path, draft)
+            borrow_item(db_path, draft, actor=actor)
         except ValueError as error:
             QtWidgets.QMessageBox.warning(
                 borrow_dialog, "Could not borrow", str(error)

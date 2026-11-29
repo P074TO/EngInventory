@@ -6,7 +6,7 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..accounts_db import Account
+from ..accounts_db import Account, borrower_scope
 from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
 from ..dsa.linked_list import LinkedList
@@ -344,10 +344,19 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             if loan["item_id"] == item_id
         ]
 
+    def load_session_loans() -> LinkedList[Row]:
+        if active_account is None:
+            return LinkedList()
+        if is_admin():
+            return load_active_loan_list(db_path)
+        return load_active_loan_list(
+            db_path, owner_account_id=borrower_scope(active_account)
+        )
+
     def refresh_after_loan_change(returned_loan_id: int | None) -> None:
         """Update the active list after a committed loan change."""
         nonlocal active_loans
-        if returned_loan_id is not None:
+        if returned_loan_id is not None and is_admin():
             # Keep one undo candidate for this session.
             if not return_history.is_empty():
                 return_history.pop()
@@ -357,7 +366,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         if returned_loan_id is None or not active_loans.remove(
             returned_loan_id
         ):
-            active_loans = load_active_loan_list(db_path)
+            active_loans = load_session_loans()
         refresh_items()
 
     def undo_last_return() -> None:
@@ -430,9 +439,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         active_account = account
         admin = is_admin()
         signed_in = account is not None
-        active_loans = (
-            load_active_loan_list(db_path) if admin else LinkedList()
-        )
+        active_loans = load_session_loans()
         return_history = Stack()
         with QtCore.QSignalBlocker(search_input):
             search_input.clear()

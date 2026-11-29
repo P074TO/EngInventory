@@ -43,6 +43,44 @@ def first_admin_required(db_path: Path) -> bool:
         )
 
 
+def borrower_account(
+    connection: sqlite3.Connection,
+    actor: Account | None,
+    school_id: object,
+    role: object,
+) -> Account | None:
+    """Resolve a borrower inside a write transaction using indexed lookup."""
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    if actor is not None and actor.role != "Admin":
+        row = cursor.execute(
+            "SELECT account_id, login_name, display_name, role, school_id "
+            "FROM accounts WHERE account_id = ? AND login_name = ? "
+            "AND role IN ('Student', 'Faculty')",
+            (actor.account_id, actor.login_name),
+        ).fetchone()
+        if row is None:
+            raise ValueError("This borrower account is unavailable.")
+    elif isinstance(school_id, str) and isinstance(role, str):
+        row = cursor.execute(
+            "SELECT account_id, login_name, display_name, role, school_id "
+            "FROM accounts WHERE school_id = ? AND role = ?",
+            (school_id.strip(), role.strip()),
+        ).fetchone()
+    else:
+        return None
+    return Account(*row) if row is not None else None
+
+
+def borrower_scope(actor: Account | None) -> int | None:
+    """Return the owner ID for a borrower session in O(1) time."""
+    return (
+        actor.account_id
+        if actor is not None and actor.role != "Admin"
+        else None
+    )
+
+
 def create_first_admin(
     db_path: Path, *, login_name: str, display_name: str, password: str
 ) -> Account:

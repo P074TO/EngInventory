@@ -288,7 +288,14 @@ class ApplicationTests(unittest.TestCase):
             wraps=load_active_loan_list,
         ) as active_loans:
             self.run_app(use_window, use_dialog, with_admin=False)
-        active_loans.assert_called_once_with(self.db_path)
+        self.assertEqual(active_loans.call_count, 3)
+        self.assertEqual(active_loans.call_args_list[0].kwargs, {})
+        self.assertTrue(
+            all(
+                call.kwargs["owner_account_id"]
+                for call in active_loans.call_args_list[1:]
+            )
+        )
 
     def test_admin_registers_borrowers_and_sees_duplicate_school_id(
         self,

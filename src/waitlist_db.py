@@ -5,6 +5,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .accounts_db import Account, borrower_account
 from .dsa.queue import Queue
 from .inventory_db import get_available_quantity
 
@@ -19,7 +20,9 @@ class WaitlistDraft:
     borrower_role: str
 
 
-def join_waitlist(db_path: Path, draft: WaitlistDraft) -> int:
+def join_waitlist(
+    db_path: Path, draft: WaitlistDraft, *, actor: Account | None = None
+) -> int:
     """Save a request for an unavailable item and return its request ID.
 
     Check stock and insert on the same connection with a write lock.
@@ -28,29 +31,40 @@ def join_waitlist(db_path: Path, draft: WaitlistDraft) -> int:
     if type(draft.item_id) is not int or draft.item_id <= 0:
         raise ValueError("Item ID must be a positive whole number.")
 
-    values = asdict(draft)
-    for field in ("borrower_id", "borrower_name", "borrower_role"):
-        value = values[field]
-        cleaned = value.strip() if isinstance(value, str) else ""
-        if not cleaned:
-            label = field.replace("_", " ").capitalize()
-            raise ValueError(f"{label} is required.")
-        values[field] = cleaned
-
-    if values["borrower_role"] not in ("Faculty", "Student"):
-        raise ValueError("Borrower role must be Faculty or Student.")
-
     insert_sql = """
         INSERT INTO waitlist_requests (
-            item_id, borrower_id, borrower_name, borrower_role
+            item_id, borrower_id, borrower_name, borrower_role, owner_account_id
         )
-        VALUES (:item_id, :borrower_id, :borrower_name, :borrower_role)
+        VALUES (:item_id, :borrower_id, :borrower_name, :borrower_role, :owner_account_id)
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         # Borrow and Return must finish before this stock check can proceed.
         connection.execute("BEGIN IMMEDIATE")
+
+        values = asdict(draft)
+        owner = borrower_account(
+            connection, actor, draft.borrower_id, draft.borrower_role
+        )
+        values["owner_account_id"] = (
+            owner.account_id if owner is not None else None
+        )
+        if owner is not None:
+            values.update(
+                borrower_id=owner.school_id,
+                borrower_name=owner.display_name,
+                borrower_role=owner.role,
+            )
+        for field in ("borrower_id", "borrower_name", "borrower_role"):
+            value = values[field]
+            cleaned = value.strip() if isinstance(value, str) else ""
+            if not cleaned:
+                label = field.replace("_", " ").capitalize()
+                raise ValueError(f"{label} is required.")
+            values[field] = cleaned
+        if values["borrower_role"] not in ("Faculty", "Student"):
+            raise ValueError("Borrower role must be Faculty or Student.")
 
         available = get_available_quantity(connection, draft.item_id)
         if available is None:
@@ -129,15 +143,20 @@ def count_waitlist_requests(db_path: Path, item_id: int) -> int:
     return row[0]
 
 
-def list_ready_requests(db_path: Path, item_id: int) -> list[sqlite3.Row]:
+def list_ready_requests(
+    db_path: Path, item_id: int, *, owner_account_id: int | None = None
+) -> list[sqlite3.Row]:
     """Return an item's uncollected reservations in request order."""
     select_sql = """
         SELECT request_id, borrower_name
         FROM waitlist_requests
         WHERE item_id = ?
           AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
+          AND (? IS NULL OR owner_account_id = ?)
         ORDER BY request_id
     """
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
-        return connection.execute(select_sql, (item_id,)).fetchall()
+        return connection.execute(
+            select_sql, (item_id, owner_account_id, owner_account_id)
+        ).fetchall()

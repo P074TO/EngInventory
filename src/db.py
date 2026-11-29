@@ -56,4 +56,18 @@ def init_db(db_path: Path) -> None:
                 "ALTER TABLE waitlist_requests ADD COLUMN "
                 "pickup_loan_id INTEGER REFERENCES loans(loan_id)"
             )
+        # Leave pre-login records in the Admin workflow unless assigned explicitly.
+        loan_columns = connection.execute(
+            "PRAGMA table_info(loans)"
+        ).fetchall()
+        if not any(row[1] == "owner_account_id" for row in loan_columns):
+            connection.execute(
+                "ALTER TABLE loans ADD COLUMN owner_account_id "
+                "INTEGER REFERENCES accounts(account_id)"
+            )
+        if "owner_account_id" not in waitlist_column_names:
+            connection.execute(
+                "ALTER TABLE waitlist_requests ADD COLUMN owner_account_id "
+                "INTEGER REFERENCES accounts(account_id)"
+            )
         connection.commit()

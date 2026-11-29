@@ -6,7 +6,7 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..accounts_db import Account
+from ..accounts_db import Account, borrower_scope
 from ..waitlist_db import count_waitlist_requests, list_ready_requests
 from .borrow_dialog import open_borrow_dialog
 from .pickup_dialog import open_pickup_dialog
@@ -95,7 +95,11 @@ def create_item_details_panel(
         """Show available pickups for the item and clear stale selections."""
         ready_requests.clear()
         requests = (
-            list_ready_requests(db_path, item_id)
+            list_ready_requests(
+                db_path,
+                item_id,
+                owner_account_id=borrower_scope(current_account()),
+            )
             if item_id is not None
             else []
         )
@@ -127,8 +131,9 @@ def create_item_details_panel(
         """Display the selected condition or reset the panel."""
         nonlocal selected_item
         account = current_account()
-        admin = account is not None and account.role == "Admin"
-        selected_item = item if condition == "Good" and admin else None
+        selected_item = (
+            item if condition == "Good" and account is not None else None
+        )
         out_of_stock = (
             selected_item is not None
             and selected_item["available_quantity"] <= 0
@@ -169,8 +174,10 @@ def create_item_details_panel(
         photo_label.setText("No photo available.")
 
     def borrow_selected_item() -> None:
+        actor = current_account()
         if (
-            selected_item is not None
+            actor is not None
+            and selected_item is not None
             and selected_item["available_quantity"] > 0
         ):
             saved = open_borrow_dialog(
@@ -178,25 +185,33 @@ def create_item_details_panel(
                 db_path,
                 selected_item["item_id"],
                 selected_item["name"],
+                actor,
             )
             if saved:
                 on_loan_changed(None)
 
     def join_selected_waitlist() -> None:
         item = selected_item
-        if item is not None and open_waitlist_dialog(
-            panel.window(), db_path, item["item_id"], item["name"]
+        actor = current_account()
+        if (
+            actor is not None
+            and item is not None
+            and open_waitlist_dialog(
+                panel.window(), db_path, item["item_id"], item["name"], actor
+            )
         ):
             show_details(item, "Good")
 
     def pick_up_selected_request() -> None:
         item = selected_item
+        actor = current_account()
         request_id = ready_requests.currentData()
         if (
-            item is not None
+            actor is not None
+            and item is not None
             and type(request_id) is int
             and open_pickup_dialog(
-                panel.window(), db_path, request_id, item["name"]
+                panel.window(), db_path, request_id, item["name"], actor
             )
         ):
             on_loan_changed(None)
@@ -206,11 +221,12 @@ def create_item_details_panel(
 
     def return_selected_loan() -> None:
         selection = loan_list.selectedItems()
-        if not selection:
+        actor = current_account()
+        if actor is None or not selection:
             return
 
         loan_id = selection[0].data(loan_id_role)
-        if open_return_dialog(panel.window(), db_path, loan_id):
+        if open_return_dialog(panel.window(), db_path, loan_id, actor):
             on_loan_changed(loan_id)
 
     borrow_button.clicked.connect(borrow_selected_item)

@@ -4,11 +4,12 @@ from pathlib import Path
 
 from PySide6 import QtWidgets
 
+from ..accounts_db import Account
 from ..loans_db import return_item
 
 
 def open_return_dialog(
-    parent: QtWidgets.QWidget, db_path: Path, loan_id: int
+    parent: QtWidgets.QWidget, db_path: Path, loan_id: int, actor: Account
 ) -> bool:
     """Record the selected loan's condition and report whether it was saved."""
     dialog = QtWidgets.QDialog(parent)
@@ -29,7 +30,9 @@ def open_return_dialog(
 
     def save_return() -> None:
         try:
-            return_item(db_path, loan_id, condition_input.currentText())
+            return_item(
+                db_path, loan_id, condition_input.currentText(), actor=actor
+            )
         except ValueError as error:
             QtWidgets.QMessageBox.warning(
                 dialog, "Could not return loan", str(error)
