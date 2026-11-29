@@ -135,6 +135,26 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(panel.findChild(QtWidgets.QListWidget).count(), 0)
         self.assertEqual(panel.findChild(QtWidgets.QComboBox).count(), 0)
 
+    def test_second_instance_exits_and_normal_exit_releases_lock(self) -> None:
+        self.db_path.parent.mkdir(parents=True)
+        lock = QtCore.QLockFile(str(self.db_path.parent / "enginventory.lock"))
+        self.assertTrue(lock.tryLock(0))
+        try:
+            with (
+                patch.object(QtWidgets, "QApplication", return_value=self.app),
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            ):
+                self.assertEqual(main(), 1)
+            warning.assert_called_once_with(
+                None, "EngInventory", "EngInventory is already open."
+            )
+            self.assertFalse(self.db_path.exists())
+        finally:
+            lock.unlock()
+        self.run_app(lambda _: None, lambda dialog: dialog.reject())
+        self.assertTrue(lock.tryLock(0))
+        lock.unlock()
+
     def test_first_admin_setup_only_loads_items_after_success(self) -> None:
         self.seed_multimeter_loan(quantity=1)
         sample_password = "first admin test passphrase"
