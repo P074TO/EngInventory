@@ -1,15 +1,17 @@
 """Build the inventory table and connect its actions."""
 
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
+from ..dsa.stack import Stack
 from ..dsa.trie import Trie
 from ..inventory_db import get_item, list_items
-from ..loans_db import load_active_loan_list
+from ..loans_db import load_active_loan_list, undo_return
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
@@ -34,6 +36,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     overdue_button.clicked.connect(
         lambda: open_overdue_dialog(window, db_path)
     )
+    undo_button = QtWidgets.QPushButton("Undo Last Return")
+    undo_button.setEnabled(False)
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
         "Search by name, item ID, or serial number"
@@ -95,6 +99,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(category_filter)
     toolbar.addWidget(add_item_button)
     toolbar.addWidget(overdue_button)
+    toolbar.addWidget(undo_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
 
@@ -105,6 +110,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     items_by_category = AVLTree[tuple[str, str, int], Row]()
     names_by_prefix = Trie()
     active_loans = load_active_loan_list(db_path)
+    return_history = Stack[int]()
 
     def selected_stock_key() -> tuple[int, str] | None:
         """Return the selected item's ID and condition, if any."""
@@ -319,12 +325,52 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     def refresh_after_loan_change(returned_loan_id: int | None) -> None:
         """Update the active list after a committed loan change."""
         nonlocal active_loans
+        if returned_loan_id is not None:
+            # Keep one undo candidate for this session.
+            if not return_history.is_empty():
+                return_history.pop()
+            return_history.push(returned_loan_id)
+            undo_button.setEnabled(True)
         # A new loan can be due before loans already in the list.
         if returned_loan_id is None or not active_loans.remove(
             returned_loan_id
         ):
             active_loans = load_active_loan_list(db_path)
         refresh_items()
+
+    def undo_last_return() -> None:
+        """Confirm the reversal and clear the option after it commits."""
+        if return_history.is_empty():
+            return
+
+        loan_id = return_history.peek()
+        buttons = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            window,
+            "Undo last return",
+            f"Reopen loan #{loan_id} and reverse its return?",
+            buttons.Yes | buttons.Cancel,
+            buttons.Cancel,
+        )
+        if answer != buttons.Yes:
+            return
+
+        try:
+            undo_return(db_path, loan_id)
+        except ValueError as error:
+            QtWidgets.QMessageBox.warning(
+                window, "Undo unavailable", str(error)
+            )
+        except SQLiteError:
+            QtWidgets.QMessageBox.warning(
+                window,
+                "Undo unavailable",
+                "Could not undo the return. Try again.",
+            )
+        else:
+            return_history.pop()
+            undo_button.setEnabled(False)
+            refresh_after_loan_change(None)
 
     details_panel, show_item = create_item_details_panel(
         db_path, active_loans_for_item, refresh_after_loan_change
@@ -346,6 +392,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             refresh_items()
 
     add_item_button.clicked.connect(add_inventory_item)
+    undo_button.clicked.connect(undo_last_return)
 
     refresh_items()
     return window

@@ -508,6 +508,173 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(returned[0], "Damaged")
         self.assertIsNotNone(returned[1])
 
+    def seed_undo_loan(self, quantity: int) -> tuple[LoanDraft, int]:
+        """Create one loan on an item with the requested quantity."""
+        init_db(self.db_path)
+        item_id = add_item(
+            self.db_path,
+            ItemDraft(
+                name="Multimeter",
+                category="Measurement",
+                manufacturer="Demo",
+                model="DM-100",
+                serial_no="DEMO-001",
+                condition="Good",
+                storage_location="Cabinet A",
+                quantity=quantity,
+                date_acquired=date(2026, 11, 22),
+            ),
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 30),
+        )
+        return draft, borrow_item(self.db_path, draft)
+
+    def test_undo_targets_the_latest_return_and_refreshes_the_panel(
+        self,
+    ) -> None:
+        draft, latest_return_id = self.seed_undo_loan(quantity=2)
+        older_return_id = borrow_item(
+            self.db_path, replace(draft, borrower_name="Other Borrower")
+        )
+        request_id = join_waitlist(
+            self.db_path,
+            WaitlistDraft(draft.item_id, "00456", "First Waiter", "Student"),
+        )
+        conditions = iter(("Damaged", "Good"))
+        buttons = QtWidgets.QMessageBox.StandardButton
+
+        def use_window(window) -> None:
+            undo_button = next(
+                button
+                for button in window.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Undo Last Return"
+            )
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            loan_group = panel.findChild(
+                QtWidgets.QGroupBox, "active_loan_group"
+            )
+            return_button = loan_group.findChild(QtWidgets.QPushButton)
+            loan_list = loan_group.findChild(QtWidgets.QListWidget)
+            ready_requests = panel.findChild(QtWidgets.QComboBox)
+
+            self.assertFalse(undo_button.isEnabled())
+            table.selectRow(0)
+            loan_list.setCurrentRow(1)
+            self.assertTrue(
+                loan_list.item(1).text().startswith(f"#{older_return_id}")
+            )
+            return_button.click()
+            self.assertTrue(undo_button.isEnabled())
+            loan_list.setCurrentRow(0)
+            return_button.click()
+            self.assertEqual(loan_list.count(), 0)
+            self.assertTrue(ready_requests.isVisible())
+
+            with patch.object(
+                QtWidgets.QMessageBox,
+                "question",
+                side_effect=(buttons.Cancel, buttons.Yes),
+            ) as confirmation:
+                undo_button.click()
+                self.assertTrue(undo_button.isEnabled())
+                self.assertEqual(loan_list.count(), 0)
+                self.assertTrue(ready_requests.isVisible())
+
+                undo_button.click()
+                self.assertFalse(undo_button.isEnabled())
+                self.assertEqual(loan_list.count(), 1)
+                self.assertTrue(
+                    loan_list.item(0).text().startswith(f"#{latest_return_id}")
+                )
+                self.assertFalse(ready_requests.isVisible())
+                self.assertTrue(table.item(0, 1).isSelected())
+                self.assertEqual(table.item(0, 3).text(), "0")
+                self.assertEqual(table.item(1, 4).text(), "Damaged")
+                self.assertEqual(confirmation.call_count, 2)
+                self.assertIn(
+                    f"#{latest_return_id}", confirmation.call_args.args[2]
+                )
+            self.assertEqual(
+                load_waitlist(self.db_path, draft.item_id).front()[
+                    "request_id"
+                ],
+                request_id,
+            )
+
+        def save_return(dialog) -> None:
+            condition = dialog.findChild(QtWidgets.QComboBox)
+            condition.setCurrentText(next(conditions))
+            button_box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            button_box.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            ).click()
+
+        self.run_app(use_window, save_return)
+
+    def test_blocked_undo_keeps_the_candidate(self) -> None:
+        draft, loan_id = self.seed_undo_loan(quantity=1)
+        buttons = QtWidgets.QMessageBox.StandardButton
+
+        def use_window(window) -> None:
+            undo_button = next(
+                button
+                for button in window.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Undo Last Return"
+            )
+            table = window.findChild(QtWidgets.QTableWidget)
+            table.selectRow(0)
+            loans_group = window.findChild(
+                QtWidgets.QGroupBox, "active_loan_group"
+            )
+            loans_group.findChild(QtWidgets.QListWidget).setCurrentRow(0)
+            loans_group.findChild(QtWidgets.QPushButton).click()
+            self.assertTrue(undo_button.isEnabled())
+
+            replacement = borrow_item(self.db_path, draft)
+            with (
+                patch.object(
+                    QtWidgets.QMessageBox, "question", return_value=buttons.Yes
+                ),
+                patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            ):
+                undo_button.click()
+                warning.assert_called_once()
+                self.assertIn("no unit available", warning.call_args.args[2])
+                self.assertTrue(undo_button.isEnabled())
+                self.assertEqual(
+                    [
+                        row["loan_id"]
+                        for row in list_active_loans(self.db_path)
+                    ],
+                    [replacement],
+                )
+                return_item(self.db_path, replacement, "Good")
+                undo_button.click()
+                self.assertFalse(undo_button.isEnabled())
+                self.assertEqual(
+                    [
+                        row["loan_id"]
+                        for row in list_active_loans(self.db_path)
+                    ],
+                    [loan_id],
+                )
+
+        def save_return(dialog) -> None:
+            button_box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            button_box.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Save
+            ).click()
+
+        self.run_app(use_window, save_return)
+
     def test_exact_search_shows_all_conditions_and_keeps_selected_row(
         self,
     ) -> None:
