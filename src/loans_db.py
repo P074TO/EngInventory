@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .dsa.linked_list import LinkedList
 from .dsa.min_heap import MinHeap
-from .inventory_db import get_available_quantity
+from .inventory_db import get_available_quantity, get_stock_balance
 from .waitlist_db import promote_next_request
 
 
@@ -287,5 +287,61 @@ def return_item(db_path: Path, loan_id: int, return_condition: str) -> None:
             ).fetchone()
             assert returned_loan is not None
             promote_next_request(connection, returned_loan[0], loan_id)
+
+        connection.commit()
+
+
+def undo_return(db_path: Path, loan_id: int) -> None:
+    """Reopen a closed loan and restore any uncollected hold to the queue.
+
+    Raise ValueError if the return cannot be reversed safely. The caller
+    selects which return to undo. The stock check scans O(m) loans with
+    the current schema and reads the item's waitlist records.
+    """
+    if type(loan_id) is not int or loan_id <= 0:
+        raise ValueError("Loan ID must be a positive whole number.")
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Keep pickup and borrowing from changing stock during the reversal.
+        connection.execute("BEGIN IMMEDIATE")
+        returned = connection.execute(
+            "SELECT item_id FROM loans "
+            "WHERE loan_id = ? AND returned_at IS NOT NULL",
+            (loan_id,),
+        ).fetchone()
+        if returned is None:
+            raise ValueError("This loan has no return to undo.")
+        item_id = returned[0]
+
+        promotions = connection.execute(
+            "SELECT request_id, pickup_loan_id FROM waitlist_requests "
+            "WHERE item_id = ? AND promotion_loan_id = ?",
+            (item_id, loan_id),
+        ).fetchmany(2)
+        if len(promotions) > 1:
+            raise ValueError("This return has conflicting waitlist records.")
+        if promotions:
+            request_id, pickup_loan_id = promotions[0]
+            if pickup_loan_id is not None:
+                raise ValueError(
+                    "The reservation from this return was already picked up."
+                )
+            # Retaining the request ID restores its original FIFO position.
+            connection.execute(
+                "UPDATE waitlist_requests SET promotion_loan_id = NULL "
+                "WHERE request_id = ?",
+                (request_id,),
+            )
+
+        connection.execute(
+            "UPDATE loans SET returned_at = NULL, return_condition = NULL "
+            "WHERE loan_id = ?",
+            (loan_id,),
+        )
+        # Reopening also clears any Damaged or Lost deduction in the stock query.
+        balance = get_stock_balance(connection, item_id)
+        if balance is None or balance < 0:
+            raise ValueError("There is no unit available to reopen this loan.")
 
         connection.commit()

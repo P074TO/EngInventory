@@ -61,17 +61,21 @@ _STOCK_SQL = """
         SELECT *, MIN(damaged_count, quantity - lost_quantity)
             AS damaged_quantity
         FROM stock
+    ),
+    stock_balance AS (
+        SELECT *,
+            quantity - lost_quantity - damaged_quantity - active_count
+                AS unloaned_good_quantity
+        FROM condition_counts
     )
     SELECT
         item_id, name, quantity, condition, storage_location, image_filename,
-        MAX(0, quantity - lost_quantity - damaged_quantity
-            - active_count - ready_count) AS available_quantity,
+        MAX(0, unloaned_good_quantity - ready_count) AS available_quantity,
         serial_no, category,
         quantity - lost_quantity - damaged_quantity AS good_quantity,
-        damaged_quantity, lost_quantity,
-        MAX(0, quantity - lost_quantity - damaged_quantity - active_count)
-            AS unloaned_good_quantity
-    FROM condition_counts
+        damaged_quantity, lost_quantity, unloaned_good_quantity,
+        unloaned_good_quantity - ready_count AS available_balance
+    FROM stock_balance
 """
 
 _CATALOG_STOCK_SQL = _STOCK_SQL.format(related_filter="", item_filter="")
@@ -219,13 +223,30 @@ def get_available_quantity(
 
     Pickup checks also count Good units already held for pickup.
     """
+    balance = get_stock_balance(
+        connection, item_id, include_reserved=include_reserved
+    )
+    return max(0, balance) if balance is not None else None
+
+
+def get_stock_balance(
+    connection: sqlite3.Connection,
+    item_id: int,
+    *,
+    include_reserved: bool = False,
+) -> int | None:
+    """Read Good stock before clamping negative balances for display.
+
+    Scan O(m) stored loans with the current schema. Expose a shortage
+    to operations that must verify a proposed change before committing.
+    """
     cursor = connection.cursor()
     cursor.row_factory = sqlite3.Row
     row = cursor.execute(
         _SINGLE_ITEM_STOCK_SQL, {"item_id": item_id}
     ).fetchone()
     column = (
-        "unloaned_good_quantity" if include_reserved else "available_quantity"
+        "unloaned_good_quantity" if include_reserved else "available_balance"
     )
     return row[column] if row is not None else None
 
