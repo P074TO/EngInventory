@@ -17,7 +17,7 @@ def create_item_details_panel(
     db_path: Path,
     active_loans_for_item: Callable[[int], list[Row]],
     on_loan_changed: Callable[[int | None], None],
-) -> tuple[QtWidgets.QWidget, Callable[[Row | None], None]]:
+) -> tuple[QtWidgets.QWidget, Callable[[Row | None, str | None], None]]:
     """Build the details panel and return its item display callback.
 
     Pass the returned loan ID to on_loan_changed after saving a return.
@@ -65,6 +65,7 @@ def create_item_details_panel(
     details_layout.addWidget(join_waitlist_button)
     details_layout.addWidget(ready_group)
     details_layout.addWidget(loans_group, stretch=1)
+    details_layout.addStretch()
 
     selected_item: Row | None = None
     loan_id_role = QtCore.Qt.ItemDataRole.UserRole
@@ -103,39 +104,48 @@ def create_item_details_panel(
             )
         ready_group.setVisible(bool(requests))
 
-    def show_details(item: Row) -> None:
-        """Refresh the item details and the waiting count."""
+    def show_details(item: Row, condition: str) -> None:
+        """Show stock for one condition and the Good row's waiting count."""
+        quantity = item[f"{condition.lower()}_quantity"]
+        available = item["available_quantity"] if condition == "Good" else 0
         details = (
             f"{item['name']}\n"
-            f"Quantity: {item['quantity']}\n"
-            f"Available: {item['available_quantity']}\n"
-            f"Condition: {item['condition']}\n"
+            f"Quantity: {quantity}\n"
+            f"Available: {available}\n"
+            f"Condition: {condition}\n"
             f"Storage location: {item['storage_location']}"
         )
-        waiting = count_waitlist_requests(db_path, item["item_id"])
-        if waiting or item["available_quantity"] <= 0:
-            details += f"\nWaiting: {waiting}"
+        if condition == "Good":
+            waiting = count_waitlist_requests(db_path, item["item_id"])
+            if waiting or available <= 0:
+                details += f"\nWaiting: {waiting}"
         details_label.setText(details)
 
-    def show_item(item: Row | None) -> None:
-        """Display the item or reset the panel on empty selection."""
+    def show_item(item: Row | None, condition: str | None) -> None:
+        """Display the selected condition or reset the panel."""
         nonlocal selected_item
-        selected_item = item
-        out_of_stock = item is not None and item["available_quantity"] <= 0
-        borrow_button.setEnabled(item is not None and not out_of_stock)
-        borrow_button.setVisible(not out_of_stock)
+        selected_item = item if condition == "Good" else None
+        out_of_stock = (
+            selected_item is not None
+            and selected_item["available_quantity"] <= 0
+        )
+        can_borrow = selected_item is not None and not out_of_stock
+        borrow_button.setEnabled(can_borrow)
+        borrow_button.setVisible(can_borrow)
         join_waitlist_button.setEnabled(out_of_stock)
         join_waitlist_button.setVisible(out_of_stock)
-        item_id = item["item_id"] if item is not None else None
+        item_id = (
+            selected_item["item_id"] if selected_item is not None else None
+        )
         show_active_loans(item_id)
         show_ready_requests(item_id)
 
-        if item is None:
+        if item is None or condition is None:
             photo_label.clear()
             details_label.setText(selection_prompt)
             return
 
-        show_details(item)
+        show_details(item, condition)
 
         # Scale the original photo for the panel preview.
         image_filename = item["image_filename"]
@@ -153,7 +163,10 @@ def create_item_details_panel(
         photo_label.setText("No photo available.")
 
     def borrow_selected_item() -> None:
-        if selected_item is not None:
+        if (
+            selected_item is not None
+            and selected_item["available_quantity"] > 0
+        ):
             saved = open_borrow_dialog(
                 panel.window(),
                 db_path,
@@ -168,7 +181,7 @@ def create_item_details_panel(
         if item is not None and open_waitlist_dialog(
             panel.window(), db_path, item["item_id"], item["name"]
         ):
-            show_details(item)
+            show_details(item, "Good")
 
     def pick_up_selected_request() -> None:
         item = selected_item

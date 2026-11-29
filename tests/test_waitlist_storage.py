@@ -246,12 +246,14 @@ class WaitlistStorageTests(unittest.TestCase):
                 assert item is not None
                 self.assertEqual(item["quantity"], 1)
                 self.assertEqual(item["available_quantity"], 0)
+                self.assertEqual(item["good_quantity"], 0)
+                self.assertEqual(item[f"{condition.lower()}_quantity"], 1)
                 listed = next(
                     row
                     for row in list_items(self.db_path)
                     if row["item_id"] == item_id
                 )
-                self.assertEqual(listed["available_quantity"], 0)
+                self.assertEqual(dict(listed), dict(item))
                 self.assertEqual(list_active_loans(self.db_path, item_id), [])
                 self.assertEqual(
                     list_ready_requests(self.db_path, item_id), []
@@ -269,6 +271,53 @@ class WaitlistStorageTests(unittest.TestCase):
                     load_waitlist(self.db_path, item_id).front()["request_id"],
                     request_id,
                 )
+
+    def test_initial_damaged_and_lost_stock_cannot_be_borrowed(self) -> None:
+        for condition in ("Damaged", "Lost"):
+            with self.subTest(condition=condition):
+                item_id = add_item(
+                    self.db_path,
+                    replace(
+                        self.equipment,
+                        serial_no=f"INITIAL-{condition}",
+                        condition=condition,
+                        quantity=2,
+                    ),
+                )
+                item = get_item(self.db_path, item_id)
+                assert item is not None
+                self.assertEqual(item[f"{condition.lower()}_quantity"], 2)
+                self.assertEqual(item["good_quantity"], 0)
+                self.assertEqual(item["available_quantity"], 0)
+                with self.assertRaisesRegex(
+                    ValueError, "No units are available"
+                ):
+                    borrow_item(
+                        self.db_path, replace(self.loan, item_id=item_id)
+                    )
+
+    def test_existing_ready_request_cannot_lend_a_damaged_unit(self) -> None:
+        loan_id = self.borrow_last_unit()
+        request_id = join_waitlist(self.db_path, self.request)
+        return_item(self.db_path, loan_id, "Good")
+        # Simulate a Ready hold on stock an older version allowed to circulate.
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "UPDATE items SET condition = 'Damaged' WHERE item_id = ?",
+                (self.item_id,),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(ValueError, "No Good units"):
+            pick_up_waitlist_request(
+                self.db_path,
+                PickupDraft(request_id, "00123", "Lab", self.loan.due_date),
+            )
+        self.assertEqual(list_active_loans(self.db_path, self.item_id), [])
+        ready = list_ready_requests(self.db_path, self.item_id)
+        self.assertEqual(
+            [request["request_id"] for request in ready], [request_id]
+        )
 
     def test_good_return_releases_a_unit_after_a_damaged_return(self) -> None:
         item_id = add_item(

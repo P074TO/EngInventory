@@ -98,6 +98,13 @@ def pick_up_waitlist_request(db_path: Path, draft: PickupDraft) -> int:
         if borrower_id != request["borrower_id"]:
             raise ValueError("Borrower ID does not match this ready request.")
 
+        # Older reservations can exceed the Good units still in circulation.
+        available_for_pickup = get_available_quantity(
+            connection, request["item_id"], include_reserved=True
+        )
+        if not available_for_pickup:
+            raise ValueError("No Good units are available for this pickup.")
+
         loan = LoanDraft(
             item_id=request["item_id"],
             borrower_id=request["borrower_id"],

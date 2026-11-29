@@ -352,7 +352,11 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(table.item(row_index, 3).text(), "0")
             self.assertIn("Available: 0", details_label.text().splitlines())
             self.assertTrue(table.item(row_index, 1).isSelected())
-            self.assertEqual(table.rowCount(), 1)
+            self.assertEqual(table.rowCount(), 2)
+            self.assertEqual(table.item(row_index, 4).text(), "Good")
+            self.assertEqual(table.item(row_index, 5).text(), "0")
+            self.assertEqual(table.item(1, 4).text(), "Damaged")
+            self.assertEqual(table.item(1, 5).text(), "1")
             self.assertEqual(search_input.text(), "DEMO-001")
             self.assertEqual(category_filter.currentData(), "measurement")
 
@@ -411,6 +415,87 @@ class ApplicationTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(returned[0], "Damaged")
         self.assertIsNotNone(returned[1])
+
+    def test_exact_search_shows_all_conditions_and_keeps_selected_row(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        equipment = ItemDraft(
+            name="Multimeter",
+            category="Measurement",
+            manufacturer="Demo",
+            model="DM-100",
+            serial_no="DEMO-001",
+            condition="Good",
+            storage_location="Cabinet A",
+            quantity=3,
+            date_acquired=date(2026, 11, 22),
+        )
+        item_id = add_item(self.db_path, equipment)
+        add_item(
+            self.db_path,
+            replace(equipment, name="Caliper", serial_no="DEMO-002"),
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 30),
+        )
+        for condition in ("Damaged", "Lost"):
+            loan_id = borrow_item(self.db_path, draft)
+            return_item(self.db_path, loan_id, condition)
+
+        def use_window(window) -> None:
+            splitter = window.findChild(QtWidgets.QSplitter)
+            table = splitter.widget(0)
+            panel = splitter.widget(1)
+            _, details_label = panel.findChildren(QtWidgets.QLabel)
+            borrow_button = next(
+                button
+                for button in panel.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Borrow"
+            )
+            waitlist_button = next(
+                button
+                for button in panel.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Join Waitlist"
+            )
+            search_input = window.findChild(QtWidgets.QLineEdit)
+            search_input.setText(str(item_id))
+
+            self.assertEqual(table.rowCount(), 3)
+            self.assertEqual(
+                [
+                    (
+                        table.item(row, 1).text(),
+                        table.item(row, 3).text(),
+                        table.item(row, 4).text(),
+                        table.item(row, 5).text(),
+                    )
+                    for row in range(table.rowCount())
+                ],
+                [
+                    (str(item_id), "1", "Good", "1"),
+                    (str(item_id), "0", "Damaged", "1"),
+                    (str(item_id), "0", "Lost", "1"),
+                ],
+            )
+            table.selectRow(0)
+            self.assertTrue(borrow_button.isVisible())
+            table.selectRow(2)
+            self.assertFalse(borrow_button.isVisible())
+            self.assertFalse(waitlist_button.isVisible())
+            self.assertIn("Condition: Lost", details_label.text().splitlines())
+
+            search_input.clear()
+            self.assertEqual(table.rowCount(), 4)
+            self.assertTrue(table.item(3, 4).isSelected())
+            self.assertIn("Condition: Lost", details_label.text().splitlines())
+
+        self.run_app(use_window, lambda _: self.fail("Unexpected dialog"))
 
     def test_exact_search_matches_ids_serials_and_new_items(self) -> None:
         init_db(self.db_path)

@@ -20,8 +20,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     Building the AVL indexes takes O(n log n) time for bounded fields.
     Trie construction also depends on name lengths and duplicate counts.
-    Rendering k matches takes O(k) time and space, plus database access
-    and thumbnail processing.
+    Rendering k matches takes O(k) time and space, with at most three
+    condition rows per item, plus database access and image processing.
     """
     window = QtWidgets.QWidget()
 
@@ -65,18 +65,22 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
     )
 
-    headers = ["Photo", "ID", "Name", "Available", "Condition", "Location"]
-    # Match the headers after the Photo column.
-    field_names = [
-        "item_id",
-        "name",
-        "available_quantity",
-        "condition",
-        "storage_location",
+    headers = [
+        "Photo",
+        "ID",
+        "Name",
+        "Available",
+        "Condition",
+        "Quantity",
+        "Location",
     ]
+    conditions = ("Good", "Damaged", "Lost")
+    stock_key_role = QtCore.Qt.ItemDataRole.UserRole
 
     table.setColumnCount(len(headers))
     table.setHorizontalHeaderLabels(headers)
+    table.setColumnWidth(1, 55)  # Item ID
+    table.setColumnWidth(5, 80)  # Quantity
     table.verticalHeader().setDefaultSectionSize(70)
     table.setIconSize(QtCore.QSize(64, 64))
 
@@ -96,57 +100,77 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     names_by_prefix = Trie()
     active_loans = load_active_loan_list(db_path)
 
-    def selected_item_id() -> int | None:
-        """Return the selected row’s database ID, if any."""
+    def selected_stock_key() -> tuple[int, str] | None:
+        """Return the selected item's ID and condition, if any."""
         selected_cells = table.selectedItems()
         if not selected_cells:
             return None
 
-        selected_row = selected_cells[0].row()
-        id_cell = table.item(selected_row, 1)
-        if id_cell is None:
-            return None
-
-        return int(id_cell.text())
+        photo_cell = table.item(selected_cells[0].row(), 0)
+        return (
+            photo_cell.data(stock_key_role) if photo_cell is not None else None
+        )
 
     def update_details() -> None:
-        """Load the selected item and display it in the panel."""
-        item_id = selected_item_id()
-        item = get_item(db_path, item_id) if item_id is not None else None
-
-        show_item(item)
+        """Load current stock for the selected condition."""
+        key = selected_stock_key()
+        if key is None:
+            show_item(None, None)
+        else:
+            item_id, condition = key
+            show_item(get_item(db_path, item_id), condition)
 
     def render_items(items: list[Row]) -> None:
-        """Refresh the table when its rows change and keep the selected ID."""
+        """Render the condition rows and retain the exact selected row."""
         nonlocal displayed_items
         # A broad prefix can return the same rows in the same order.
         if items == displayed_items:
             update_details()
             return
 
-        selected_id = selected_item_id()
+        selected_key = selected_stock_key()
+        # Keep the Good row at zero so staff can still see loans and waitlists.
+        stock_rows = [
+            (item, condition, item[f"{condition.lower()}_quantity"])
+            for item in items
+            for condition in conditions
+            if condition in ("Good", item["condition"])
+            or item[f"{condition.lower()}_quantity"] > 0
+        ]
         # Replacing cells can emit intermediate selection changes.
         with QtCore.QSignalBlocker(table):
             table.clearSelection()
-            table.setRowCount(len(items))
+            table.setRowCount(len(stock_rows))
 
-            for row_index, item in enumerate(items):
+            for row_index, (item, condition, quantity) in enumerate(
+                stock_rows
+            ):
+                stock_key = (item["item_id"], condition)
                 image_filename = item["image_filename"]
                 photo_cell = QtWidgets.QTableWidgetItem()
+                photo_cell.setData(stock_key_role, stock_key)
                 if image_filename:
                     thumbnail = get_thumbnail_path(db_path, image_filename)
                     if thumbnail:
                         photo_cell.setIcon(QtGui.QIcon(str(thumbnail)))
                 table.setItem(row_index, 0, photo_cell)
 
-                for column_index, field_name in enumerate(field_names, 1):
+                values = (
+                    item["item_id"],
+                    item["name"],
+                    item["available_quantity"] if condition == "Good" else 0,
+                    condition,
+                    quantity,
+                    item["storage_location"],
+                )
+                for column_index, value in enumerate(values, 1):
                     table.setItem(
                         row_index,
                         column_index,
-                        QtWidgets.QTableWidgetItem(str(item[field_name])),
+                        QtWidgets.QTableWidgetItem(str(value)),
                     )
 
-                if item["item_id"] == selected_id:
+                if stock_key == selected_key:
                     table.selectRow(row_index)
 
         displayed_items = items

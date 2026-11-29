@@ -8,23 +8,77 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-# A damaged or lost unit stays unavailable after its loan closes.
-_UNAVAILABLE_LOAN_SQL = (
-    "(returned_at IS NULL OR return_condition IN ('Damaged', 'Lost'))"
-)
-
-_AVAILABLE_QUANTITY_SQL = f"""
-    MAX(0, items.quantity - (
-        SELECT COUNT(*)
+# The item condition describes the stock at entry. Returns split Good stock.
+# Use the same counts for browse, details, and lending decisions.
+_STOCK_SQL = """
+    WITH loan_counts AS (
+        SELECT
+            item_id,
+            COUNT(*) FILTER (WHERE returned_at IS NULL) AS active_count,
+            COUNT(*) FILTER (WHERE returned_at IS NOT NULL
+                AND return_condition = 'Damaged') AS damaged_count,
+            COUNT(*) FILTER (WHERE returned_at IS NOT NULL
+                AND return_condition = 'Lost') AS lost_count
         FROM loans
-        WHERE loans.item_id = items.item_id AND {_UNAVAILABLE_LOAN_SQL}
-    ) - (
-        SELECT COUNT(*)
+        WHERE (returned_at IS NULL OR return_condition IN ('Damaged', 'Lost'))
+        {related_filter}
+        GROUP BY item_id
+    ),
+    ready_counts AS (
+        SELECT item_id, COUNT(*) AS ready_count
         FROM waitlist_requests
-        WHERE waitlist_requests.item_id = items.item_id
-          AND promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
-    ))
+        WHERE promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
+        {related_filter}
+        GROUP BY item_id
+    ),
+    stock AS (
+        SELECT
+            items.item_id, items.name, items.quantity, items.condition,
+            items.storage_location, items.image_filename, items.serial_no,
+            items.category,
+            COALESCE(loan_counts.active_count, 0) AS active_count,
+            COALESCE(ready_counts.ready_count, 0) AS ready_count,
+            CASE items.condition
+                WHEN 'Damaged' THEN items.quantity
+                WHEN 'Good' THEN COALESCE(loan_counts.damaged_count, 0)
+                ELSE 0
+            END AS damaged_count,
+            CASE items.condition
+                WHEN 'Lost' THEN items.quantity
+                WHEN 'Good' THEN MIN(
+                    items.quantity, COALESCE(loan_counts.lost_count, 0)
+                )
+                ELSE 0
+            END AS lost_quantity
+        FROM items
+        LEFT JOIN loan_counts ON loan_counts.item_id = items.item_id
+        LEFT JOIN ready_counts ON ready_counts.item_id = items.item_id
+        {item_filter}
+    ),
+    condition_counts AS (
+        -- Older loan histories may record more returns than acquired units.
+        -- Count losses first, then damage, within the recorded quantity.
+        SELECT *, MIN(damaged_count, quantity - lost_quantity)
+            AS damaged_quantity
+        FROM stock
+    )
+    SELECT
+        item_id, name, quantity, condition, storage_location, image_filename,
+        MAX(0, quantity - lost_quantity - damaged_quantity
+            - active_count - ready_count) AS available_quantity,
+        serial_no, category,
+        quantity - lost_quantity - damaged_quantity AS good_quantity,
+        damaged_quantity, lost_quantity,
+        MAX(0, quantity - lost_quantity - damaged_quantity - active_count)
+            AS unloaned_good_quantity
+    FROM condition_counts
 """
+
+_CATALOG_STOCK_SQL = _STOCK_SQL.format(related_filter="", item_filter="")
+_SINGLE_ITEM_STOCK_SQL = _STOCK_SQL.format(
+    related_filter="AND item_id = :item_id",
+    item_filter="WHERE items.item_id = :item_id",
+)
 
 
 @dataclass
@@ -144,84 +198,48 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
 
 
 def list_items(db_path: Path) -> list[sqlite3.Row]:
-    """Return browse rows with category, serial, availability, and photo data.
+    """Return one browse record per item with its condition counts.
 
-    Count unavailable units and Ready holds by item before joining them
-    to the inventory. Without a supporting index, grouping m loan
-    records can take O(m log m) time. Fetching n rows uses O(n)
-    Python space.
+    Build the stock counts before joining them to the inventory.
+    Grouping m loan records can take O(m log m) time. Fetching n
+    records uses O(n) Python space.
     """
-    select_sql = f"""
-        SELECT
-            items.item_id,
-            items.name,
-            items.quantity,
-            items.condition,
-            items.storage_location,
-            items.image_filename,
-            MAX(0, items.quantity
-                - COALESCE(unavailable_loans.loan_count, 0)
-                - COALESCE(ready_requests.ready_count, 0)
-            ) AS available_quantity,
-            items.serial_no,
-            items.category
-        FROM items
-        LEFT JOIN (
-            SELECT item_id, COUNT(*) AS loan_count
-            FROM loans
-            WHERE {_UNAVAILABLE_LOAN_SQL}
-            GROUP BY item_id
-        ) AS unavailable_loans ON unavailable_loans.item_id = items.item_id
-        LEFT JOIN (
-            SELECT item_id, COUNT(*) AS ready_count
-            FROM waitlist_requests
-            WHERE promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
-            GROUP BY item_id
-        ) AS ready_requests ON ready_requests.item_id = items.item_id
-    """
-
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
-        cursor = connection.cursor()
-        cursor.execute(select_sql)
-        return cursor.fetchall()
+        return connection.execute(_CATALOG_STOCK_SQL).fetchall()
 
 
 def get_available_quantity(
-    connection: sqlite3.Connection, item_id: int
+    connection: sqlite3.Connection,
+    item_id: int,
+    *,
+    include_reserved: bool = False,
 ) -> int | None:
-    """Read availability on the caller's connection, or None if missing."""
-    select_sql = f"""
-        SELECT {_AVAILABLE_QUANTITY_SQL}
-        FROM items
-        WHERE items.item_id = ?
+    """Read free Good stock or None if the item is missing.
+
+    Pickup checks also count Good units already held for pickup.
     """
-    row = connection.execute(select_sql, (item_id,)).fetchone()
-    return row[0] if row is not None else None
+    cursor = connection.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cursor.execute(
+        _SINGLE_ITEM_STOCK_SQL, {"item_id": item_id}
+    ).fetchone()
+    column = (
+        "unloaned_good_quantity" if include_reserved else "available_quantity"
+    )
+    return row[column] if row is not None else None
 
 
 def get_item(db_path: Path, item_id: int) -> sqlite3.Row | None:
     """
-    Return an item with its available quantity, or None if missing.
+    Return an item with its condition counts, or None if missing.
 
-    Subtract active loans, damaged and lost returns, and Ready holds.
-    The item and waitlist lookups use indexes. Counting unavailable
-    units scans the loans table with the current schema.
-    """
-    select_sql = f"""
-        SELECT
-            items.item_id,
-            items.name,
-            items.quantity,
-            items.condition,
-            items.storage_location,
-            items.image_filename,
-            {_AVAILABLE_QUANTITY_SQL} AS available_quantity
-        FROM items
-        WHERE items.item_id = ?
+    Good stock includes units on loan or held for pickup. Only free Good
+    stock counts toward availability. With m loans and the current schema,
+    counting this item's loans scans O(m) records.
     """
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
-        cursor = connection.cursor()
-        cursor.execute(select_sql, (item_id,))
-        return cursor.fetchone()
+        return connection.execute(
+            _SINGLE_ITEM_STOCK_SQL, {"item_id": item_id}
+        ).fetchone()
