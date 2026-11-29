@@ -3,6 +3,7 @@
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from sqlite3 import Row
+from time import perf_counter
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -15,6 +16,7 @@ from ..dsa.trie import Trie
 from ..inventory_db import delete_item, get_item, list_items
 from ..loans_db import load_active_loan_list, undo_return
 from ..photos import get_thumbnail_path
+from ..search_metrics import record_search_timing
 from .add_item_dialog import open_add_item_dialog
 from .backup_menu import create_backup_button
 from .item_details import create_item_details_panel
@@ -313,6 +315,16 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         else:
             completion_popup.hide()
 
+    def on_search_changed() -> None:
+        """Time filtering through the synchronous table update."""
+        started = perf_counter()
+        apply_filters()
+        elapsed_ms = (perf_counter() - started) * 1000
+        if active_account is not None:
+            record_search_timing(
+                db_path, len(inventory), table.rowCount(), elapsed_ms
+            )
+
     def use_suggestion(name: str) -> None:
         search_input.setText(name)
         completion_popup.hide()
@@ -425,7 +437,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     layout.addWidget(splitter)
 
     table.itemSelectionChanged.connect(update_details)
-    search_input.textChanged.connect(apply_filters)
+    search_input.textChanged.connect(on_search_changed)
     completer.activated.connect(use_suggestion)
     category_filter.currentIndexChanged.connect(apply_filters)
 

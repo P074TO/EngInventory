@@ -1300,6 +1300,16 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(table.rowCount(), 4)
             self.assertFalse(no_matches.isVisible())
 
+            log = self.db_path.parent / "logs" / "search.log"
+            samples = log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("catalog_items=4 visible_rows=1", samples[-2])
+            self.assertRegex(
+                samples[-1],
+                r"catalog_items=4 visible_rows=4 elapsed_ms=\d+\.\d{3}$",
+            )
+            self.assertNotIn("LAB-001", "\n".join(samples))
+            self.assertNotIn("lab st", "\n".join(samples))
+
         def use_dialog(dialog) -> None:
             self.assertEqual(dialog.windowTitle(), "Add Item")
             fields = dialog.findChildren(
