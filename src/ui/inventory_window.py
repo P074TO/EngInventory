@@ -18,6 +18,7 @@ from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
+from .register_dialog import open_register_dialog
 from .reports_menu import create_reports_button
 from .sign_in_dialog import open_sign_in_dialog
 
@@ -43,6 +44,10 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     overdue_button = QtWidgets.QPushButton("Overdue")
     undo_button = QtWidgets.QPushButton("Undo Last Return")
     reports_button = create_reports_button(window, db_path, is_admin)
+    accounts_button = QtWidgets.QPushButton("Accounts")
+    accounts_menu = QtWidgets.QMenu(accounts_button)
+    register_action = accounts_menu.addAction("Register Borrower…")
+    accounts_button.setMenu(accounts_menu)
     sign_out_button = QtWidgets.QPushButton("Sign Out")
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
@@ -107,6 +112,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(overdue_button)
     toolbar.addWidget(undo_button)
     toolbar.addWidget(reports_button)
+    toolbar.addWidget(accounts_button)
     toolbar.addWidget(sign_out_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
@@ -414,6 +420,10 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         if is_admin():
             open_overdue_dialog(window, db_path)
 
+    def register_account() -> None:
+        if active_account is not None and is_admin():
+            open_register_dialog(window, db_path, active_account)
+
     def set_session(account: Account | None) -> None:
         """Replace session data and refresh the controls for this role."""
         nonlocal active_account, active_loans, return_history
@@ -433,6 +443,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             overdue_button,
             undo_button,
             reports_button,
+            accounts_button,
         ):
             control.setVisible(admin or not signed_in)
             control.setEnabled(admin)
@@ -458,6 +469,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     add_item_button.clicked.connect(add_inventory_item)
     overdue_button.clicked.connect(show_overdue)
+    register_action.triggered.connect(register_account)
     undo_button.clicked.connect(undo_last_return)
     sign_out_button.clicked.connect(sign_out)
 

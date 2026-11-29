@@ -16,6 +16,7 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from src.accounts_db import (
     Account,
     AccountDraft,
+    authenticate,
     create_first_admin,
     first_admin_required,
     register_borrower,
@@ -227,6 +228,7 @@ class ApplicationTests(unittest.TestCase):
                     "Reports",
                     "Undo Last Return",
                     "Overdue",
+                    "Accounts",
                 )
             ]
             self.assertTrue(
@@ -255,6 +257,7 @@ class ApplicationTests(unittest.TestCase):
                     panel.findChildren(QtWidgets.QLabel)[1].text(),
                 )
                 controls["Reports"].menu().actions()[0].trigger()
+                controls["Accounts"].menu().actions()[0].trigger()
 
         def use_dialog(dialog) -> None:
             self.assertEqual(dialog.windowTitle(), "Sign In")
@@ -286,6 +289,81 @@ class ApplicationTests(unittest.TestCase):
         ) as active_loans:
             self.run_app(use_window, use_dialog, with_admin=False)
         active_loans.assert_called_once_with(self.db_path)
+
+    def test_admin_registers_borrowers_and_sees_duplicate_school_id(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        secret = "sample registration passphrase"
+        admin = create_first_admin(
+            self.db_path,
+            login_name="admin",
+            display_name="Admin",
+            password=secret,
+        )
+        drafts = iter(
+            (
+                ("student", "00123", "Student"),
+                ("faculty", "00456", "Faculty"),
+                ("duplicate", "00123", "Faculty"),
+            )
+        )
+
+        def use_window(window) -> None:
+            self.app.processEvents()
+            button = next(
+                child
+                for child in window.findChildren(QtWidgets.QPushButton)
+                if child.text() == "Accounts"
+            )
+            self.assertTrue(button.isVisible())
+            action = button.menu().actions()[0]
+            for _ in range(3):
+                action.trigger()
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Register Borrower")
+            username, school, role = next(drafts)
+            fields = dialog.findChildren(QtWidgets.QLineEdit)
+            for field, value in zip(
+                fields,
+                (username.title(), school, username, secret, secret),
+                strict=True,
+            ):
+                field.setText(value)
+            self.assertEqual(
+                fields[-1].echoMode(), QtWidgets.QLineEdit.EchoMode.Password
+            )
+            dialog.findChild(QtWidgets.QComboBox).setCurrentText(role)
+            box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            box.button(QtWidgets.QDialogButtonBox.StandardButton.Save).click()
+            if username == "duplicate":
+                self.assertTrue(
+                    any(
+                        label.text() == "This School ID is already registered."
+                        for label in dialog.findChildren(QtWidgets.QLabel)
+                    )
+                )
+                dialog.reject()
+            else:
+                self.assertEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                )
+
+        with (
+            patch(
+                "src.ui.inventory_window.open_sign_in_dialog",
+                return_value=admin,
+            ),
+            patch.object(QtWidgets.QMessageBox, "information") as saved,
+        ):
+            self.run_app(use_window, use_dialog, with_admin=False)
+        self.assertEqual(saved.call_count, 2)
+        for login, school in (("student", "00123"), ("faculty", "00456")):
+            account = authenticate(self.db_path, login, secret)
+            assert account is not None
+            self.assertEqual(account.school_id, school)
+        self.assertIsNone(authenticate(self.db_path, "duplicate", secret))
 
     def test_dismissing_sign_in_closes_the_empty_window(self) -> None:
         self.seed_multimeter_loan(quantity=1)
