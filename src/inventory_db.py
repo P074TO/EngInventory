@@ -1,5 +1,6 @@
 """Store and retrieve inventory items and their photo filenames."""
 
+import logging
 import shutil
 import sqlite3
 from contextlib import closing
@@ -7,6 +8,9 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
+
+from .accounts_db import Account
+from .audit import record_event, sync_audit_log
 
 # The item condition describes the stock at entry. Returns split Good stock.
 # Use the same counts for browse, details, and lending decisions.
@@ -102,7 +106,9 @@ class ItemDraft:
     photo_path: Path | None = None
 
 
-def add_item(db_path: Path, draft: ItemDraft) -> int:
+def add_item(
+    db_path: Path, draft: ItemDraft, *, actor: Account | None = None
+) -> int:
     """
     Save an inventory item and return its generated ID.
 
@@ -113,6 +119,8 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
     Validation is linear in the input text length. For bounded field
     lengths, database work takes O(log n) time for n items.
     """
+    if actor is not None and actor.role != "Admin":
+        raise ValueError("An Admin account is required to add an item.")
     quantity = draft.quantity
 
     if type(quantity) is not int or quantity < 0:
@@ -193,13 +201,59 @@ def add_item(db_path: Path, draft: ItemDraft) -> int:
                     "UPDATE items SET image_filename = ? WHERE item_id = ?",
                     (image_filename, item_id),
                 )
+            record_event(connection, actor, "add", item_id)
             connection.commit()
         except Exception:
             if created_image_path:
                 created_image_path.unlink(missing_ok=True)
             raise
 
+    sync_audit_log(db_path)
     return item_id
+
+
+def delete_item(db_path: Path, item_id: int, *, actor: Account) -> None:
+    """Delete an unused catalog item and its files, preserving loan history."""
+    if actor.role != "Admin":
+        raise ValueError("An Admin account is required to delete an item.")
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT image_filename FROM items WHERE item_id = ?", (item_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Item not found.")
+        try:
+            connection.execute(
+                "DELETE FROM items WHERE item_id = ?", (item_id,)
+            )
+        except sqlite3.IntegrityError as error:
+            raise ValueError(
+                "This item has loans or waitlist history."
+            ) from error
+        filename = row[0]
+        shared_photo = connection.execute(
+            "SELECT 1 FROM items WHERE image_filename = ? LIMIT 1", (filename,)
+        ).fetchone()
+        record_event(connection, actor, "delete", item_id)
+        connection.commit()
+
+    if (
+        filename
+        and not shared_photo
+        and filename not in (".", "..")
+        and not any(character in filename for character in ("/", "\\", ":"))
+    ):
+        for folder in ("images", "thumbnails"):
+            try:
+                (db_path.parent / folder / filename).unlink(missing_ok=True)
+            except OSError as error:
+                logging.getLogger(__name__).warning(
+                    "Could not remove item photo: %s", error
+                )
+    sync_audit_log(db_path)
 
 
 def list_items(db_path: Path) -> list[sqlite3.Row]:

@@ -5,10 +5,13 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..accounts_db import Account
 from ..inventory_db import ItemDraft, add_item
 
 
-def open_add_item_dialog(parent: QtWidgets.QWidget, db_path: Path) -> bool:
+def open_add_item_dialog(
+    parent: QtWidgets.QWidget, db_path: Path, actor: Account
+) -> bool:
     """Open the add-item form and report whether an item was saved."""
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("Add Item")
@@ -125,7 +128,7 @@ def open_add_item_dialog(parent: QtWidgets.QWidget, db_path: Path) -> bool:
         )
 
         try:
-            add_item(db_path, draft)
+            add_item(db_path, draft, actor=actor)
         except OSError:
             QtWidgets.QMessageBox.warning(
                 dialog,

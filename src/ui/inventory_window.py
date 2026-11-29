@@ -12,7 +12,7 @@ from ..dsa.hash_table import HashTable
 from ..dsa.linked_list import LinkedList
 from ..dsa.stack import Stack
 from ..dsa.trie import Trie
-from ..inventory_db import get_item, list_items
+from ..inventory_db import delete_item, get_item, list_items
 from ..loans_db import load_active_loan_list, undo_return
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
@@ -42,6 +42,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         return active_account is not None and active_account.role == "Admin"
 
     add_item_button = QtWidgets.QPushButton("Add Item")
+    delete_item_button = QtWidgets.QPushButton("Delete Item")
     overdue_button = QtWidgets.QPushButton("Overdue")
     undo_button = QtWidgets.QPushButton("Undo Last Return")
     reports_button = create_reports_button(window, db_path, is_admin)
@@ -113,6 +114,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(search_input, stretch=1)
     toolbar.addWidget(category_filter)
     toolbar.addWidget(add_item_button)
+    toolbar.addWidget(delete_item_button)
     toolbar.addWidget(overdue_button)
     toolbar.addWidget(undo_button)
     toolbar.addWidget(reports_button)
@@ -145,6 +147,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     def update_details() -> None:
         """Load current stock for the selected condition."""
         key = selected_stock_key() if active_account is not None else None
+        delete_item_button.setEnabled(is_admin() and key is not None)
         if key is None:
             show_item(None, None)
         else:
@@ -392,7 +395,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             return
 
         try:
-            undo_return(db_path, loan_id)
+            undo_return(db_path, loan_id, actor=active_account)
         except ValueError as error:
             QtWidgets.QMessageBox.warning(
                 window, "Undo unavailable", str(error)
@@ -427,7 +430,35 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     category_filter.currentIndexChanged.connect(apply_filters)
 
     def add_inventory_item() -> None:
-        if is_admin() and open_add_item_dialog(window, db_path):
+        if (
+            active_account is not None
+            and is_admin()
+            and open_add_item_dialog(window, db_path, active_account)
+        ):
+            refresh_items()
+
+    def delete_inventory_item() -> None:
+        key = selected_stock_key()
+        if key is None or active_account is None or not is_admin():
+            return
+        item_id, _ = key
+        buttons = QtWidgets.QMessageBox.StandardButton
+        answer = QtWidgets.QMessageBox.question(
+            window,
+            "Delete item?",
+            f"Delete item #{item_id} and its photo?",
+            buttons.Yes | buttons.Cancel,
+            buttons.Cancel,
+        )
+        if answer != buttons.Yes:
+            return
+        try:
+            delete_item(db_path, item_id, actor=active_account)
+        except (ValueError, SQLiteError) as error:
+            QtWidgets.QMessageBox.warning(
+                window, "Could not delete item", str(error)
+            )
+        else:
             refresh_items()
 
     def show_overdue() -> None:
@@ -452,6 +483,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             control.setEnabled(signed_in)
         for control in (
             add_item_button,
+            delete_item_button,
             overdue_button,
             undo_button,
             reports_button,
@@ -481,6 +513,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             QtCore.QTimer.singleShot(0, window, request_sign_in)
 
     add_item_button.clicked.connect(add_inventory_item)
+    delete_item_button.clicked.connect(delete_inventory_item)
     overdue_button.clicked.connect(show_overdue)
     register_action.triggered.connect(register_account)
     undo_button.clicked.connect(undo_last_return)

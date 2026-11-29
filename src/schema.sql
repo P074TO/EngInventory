@@ -90,3 +90,11 @@ CREATE TABLE IF NOT EXISTS accounts (
         AND length(trim(school_id)) > 0)
   )
 );
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  event_id INTEGER PRIMARY KEY,
+  occurred_at TEXT NOT NULL DEFAULT (datetime('now')),
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  record_id INTEGER NOT NULL
+);

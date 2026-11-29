@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .audit import sync_audit_log
 from .db import init_db
 
 
@@ -169,3 +170,5 @@ def restore_inventory(db_path: Path, backup: Path) -> None:
             for image in installed:
                 image.unlink(missing_ok=True)
             raise
+
+    sync_audit_log(db_path)

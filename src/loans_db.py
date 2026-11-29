@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from .accounts_db import Account, borrower_account, borrower_scope
+from .audit import record_event, sync_audit_log
 from .dsa.linked_list import LinkedList
 from .dsa.min_heap import MinHeap
 from .inventory_db import get_available_quantity, get_stock_balance
@@ -72,9 +73,11 @@ def borrow_item(
             raise ValueError("No units are available for this item.")
 
         loan_id = _insert_loan(connection, values)
+        record_event(connection, actor, "borrow", loan_id)
 
         connection.commit()
 
+    sync_audit_log(db_path)
     return loan_id
 
 
@@ -140,8 +143,10 @@ def pick_up_waitlist_request(
         cursor = connection.execute(update_sql, (loan_id, draft.request_id))
         if cursor.rowcount != 1:
             raise RuntimeError("The pickup could not be recorded.")
+        record_event(connection, actor, "borrow", loan_id)
         connection.commit()
 
+    sync_audit_log(db_path)
     return loan_id
 
 
@@ -349,16 +354,23 @@ def return_item(
             assert returned_loan is not None
             promote_next_request(connection, returned_loan[0], loan_id)
 
+        record_event(connection, actor, "return", loan_id)
         connection.commit()
 
+    sync_audit_log(db_path)
 
-def undo_return(db_path: Path, loan_id: int) -> None:
+
+def undo_return(
+    db_path: Path, loan_id: int, *, actor: Account | None = None
+) -> None:
     """Reopen a closed loan and restore any uncollected hold to the queue.
 
     Raise ValueError if the return cannot be reversed safely. The caller
     selects which return to undo. The stock check scans O(m) loans with
     the current schema and reads the item's waitlist records.
     """
+    if actor is not None and actor.role != "Admin":
+        raise ValueError("An Admin account is required to undo a return.")
     if type(loan_id) is not int or loan_id <= 0:
         raise ValueError("Loan ID must be a positive whole number.")
 
@@ -405,4 +417,6 @@ def undo_return(db_path: Path, loan_id: int) -> None:
         if balance is None or balance < 0:
             raise ValueError("There is no unit available to reopen this loan.")
 
+        record_event(connection, actor, "undo_return", loan_id)
         connection.commit()
+    sync_audit_log(db_path)
