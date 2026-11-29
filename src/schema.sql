@@ -68,3 +68,23 @@ CREATE TABLE IF NOT EXISTS waitlist_requests (
 
 CREATE INDEX IF NOT EXISTS waitlist_requests_by_item
   ON waitlist_requests (item_id, request_id);
+
+-- Store local account identities and password verification data.
+CREATE TABLE IF NOT EXISTS accounts (
+  account_id INTEGER PRIMARY KEY,
+  login_name TEXT NOT NULL UNIQUE CHECK (length(trim(login_name)) > 0),
+  display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
+  role TEXT NOT NULL CHECK (role IN ('Admin', 'Student', 'Faculty')),
+  school_id TEXT COLLATE NOCASE UNIQUE,
+  password_salt BLOB NOT NULL
+    CHECK (typeof(password_salt) = 'blob' AND length(password_salt) = 16),
+  password_hash BLOB NOT NULL
+    CHECK (typeof(password_hash) = 'blob' AND length(password_hash) = 32),
+  password_iterations INTEGER NOT NULL
+    CHECK (typeof(password_iterations) = 'integer' AND password_iterations > 0),
+  CHECK (
+    (role = 'Admin' AND school_id IS NULL)
+    OR (role IN ('Student', 'Faculty') AND school_id IS NOT NULL
+        AND length(trim(school_id)) > 0)
+  )
+);
