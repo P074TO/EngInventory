@@ -13,7 +13,9 @@ from ..reports import export_inventory_csv, export_loan_history_csv
 
 
 def create_reports_button(
-    parent: QtWidgets.QWidget, db_path: Path
+    parent: QtWidgets.QWidget,
+    db_path: Path,
+    can_export: Callable[[], bool],
 ) -> QtWidgets.QPushButton:
     """Build the Reports menu in O(1) time."""
     button = QtWidgets.QPushButton("Reports")
@@ -23,6 +25,8 @@ def create_reports_button(
     def export_csv(
         filename: str, export_report: Callable[[Path, Path], None]
     ) -> None:
+        if not can_export():
+            return
         dialog = QtWidgets.QFileDialog(parent, "Save CSV report")
         dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptMode.AcceptSave)
         dialog.setNameFilter("CSV files (*.csv)")
@@ -50,6 +54,8 @@ def create_reports_button(
             )
 
     def export_by_date() -> None:
+        if not can_export():
+            return
         dates = _choose_loan_history_dates(parent)
         if dates is not None:
             export_csv(

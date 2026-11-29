@@ -6,8 +6,10 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..accounts_db import Account
 from ..dsa.avl_tree import AVLTree
 from ..dsa.hash_table import HashTable
+from ..dsa.linked_list import LinkedList
 from ..dsa.stack import Stack
 from ..dsa.trie import Trie
 from ..inventory_db import get_item, list_items
@@ -17,10 +19,11 @@ from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
 from .reports_menu import create_reports_button
+from .sign_in_dialog import open_sign_in_dialog
 
 
 def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
-    """Build the inventory window and populate its table.
+    """Build the locked inventory window and load its catalog at sign-in.
 
     Building the AVL indexes takes O(n log n) time for bounded fields.
     Trie construction also depends on name lengths and duplicate counts.
@@ -31,14 +34,16 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     window.setWindowTitle("EngInventory")
     window.resize(1050, 540)
+    active_account: Account | None = None
+
+    def is_admin() -> bool:
+        return active_account is not None and active_account.role == "Admin"
 
     add_item_button = QtWidgets.QPushButton("Add Item")
     overdue_button = QtWidgets.QPushButton("Overdue")
-    overdue_button.clicked.connect(
-        lambda: open_overdue_dialog(window, db_path)
-    )
     undo_button = QtWidgets.QPushButton("Undo Last Return")
-    undo_button.setEnabled(False)
+    reports_button = create_reports_button(window, db_path, is_admin)
+    sign_out_button = QtWidgets.QPushButton("Sign Out")
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
         "Search by name, item ID, or serial number"
@@ -101,7 +106,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(add_item_button)
     toolbar.addWidget(overdue_button)
     toolbar.addWidget(undo_button)
-    toolbar.addWidget(create_reports_button(window, db_path))
+    toolbar.addWidget(reports_button)
+    toolbar.addWidget(sign_out_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
 
@@ -111,7 +117,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     items_by_serial = HashTable[str, Row]()
     items_by_category = AVLTree[tuple[str, str, int], Row]()
     names_by_prefix = Trie()
-    active_loans = load_active_loan_list(db_path)
+    active_loans = LinkedList[Row]()
     return_history = Stack[int]()
 
     def selected_stock_key() -> tuple[int, str] | None:
@@ -127,7 +133,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     def update_details() -> None:
         """Load current stock for the selected condition."""
-        key = selected_stock_key()
+        key = selected_stock_key() if active_account is not None else None
         if key is None:
             show_item(None, None)
         else:
@@ -260,6 +266,13 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     def apply_filters() -> None:
         """Render rows satisfying the current search and category."""
+        if active_account is None:
+            no_matches_label.hide()
+            suggestion_model.setStringList([])
+            completion_popup.hide()
+            render_items([])
+            return
+
         query = search_input.text().strip()
         category = category_filter.currentData()
 
@@ -300,7 +313,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         items_by_category = AVLTree()
         names_by_prefix = Trie()
 
-        for item in list_items(db_path):
+        rows = list_items(db_path) if active_account is not None else []
+        for item in rows:
             item_id = item["item_id"]
             name = item["name"]
             name_key = name.casefold()
@@ -342,7 +356,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     def undo_last_return() -> None:
         """Confirm the reversal and clear the option after it commits."""
-        if return_history.is_empty():
+        if not is_admin() or return_history.is_empty():
             return
 
         loan_id = return_history.peek()
@@ -375,7 +389,10 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             refresh_after_loan_change(None)
 
     details_panel, show_item = create_item_details_panel(
-        db_path, active_loans_for_item, refresh_after_loan_change
+        db_path,
+        active_loans_for_item,
+        refresh_after_loan_change,
+        lambda: active_account,
     )
 
     splitter = QtWidgets.QSplitter()
@@ -390,11 +407,60 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     category_filter.currentIndexChanged.connect(apply_filters)
 
     def add_inventory_item() -> None:
-        if open_add_item_dialog(window, db_path):
+        if is_admin() and open_add_item_dialog(window, db_path):
             refresh_items()
 
-    add_item_button.clicked.connect(add_inventory_item)
-    undo_button.clicked.connect(undo_last_return)
+    def show_overdue() -> None:
+        if is_admin():
+            open_overdue_dialog(window, db_path)
 
-    refresh_items()
+    def set_session(account: Account | None) -> None:
+        """Replace session data and refresh the controls for this role."""
+        nonlocal active_account, active_loans, return_history
+        active_account = account
+        admin = is_admin()
+        signed_in = account is not None
+        active_loans = (
+            load_active_loan_list(db_path) if admin else LinkedList()
+        )
+        return_history = Stack()
+        with QtCore.QSignalBlocker(search_input):
+            search_input.clear()
+        for control in (search_input, category_filter, table, sign_out_button):
+            control.setEnabled(signed_in)
+        for control in (
+            add_item_button,
+            overdue_button,
+            undo_button,
+            reports_button,
+        ):
+            control.setVisible(admin or not signed_in)
+            control.setEnabled(admin)
+        undo_button.setEnabled(False)
+        refresh_items()
+
+    def request_sign_in() -> None:
+        """Open sign-in over the visible shell and load the authorized view."""
+        if not window.isVisible():
+            return
+        account = open_sign_in_dialog(window, db_path)
+        if account is None:
+            window.close()
+            return
+        set_session(account)
+        if is_admin():
+            open_overdue_dialog(window, db_path, only_if_overdue=True)
+
+    def sign_out() -> None:
+        if active_account is not None:
+            set_session(None)
+            QtCore.QTimer.singleShot(0, window, request_sign_in)
+
+    add_item_button.clicked.connect(add_inventory_item)
+    overdue_button.clicked.connect(show_overdue)
+    undo_button.clicked.connect(undo_last_return)
+    sign_out_button.clicked.connect(sign_out)
+
+    set_session(None)
+    QtCore.QTimer.singleShot(0, window, request_sign_in)
     return window

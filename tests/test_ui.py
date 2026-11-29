@@ -4,7 +4,7 @@ import os
 import sqlite3
 import sys
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -13,6 +13,13 @@ from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
+from src.accounts_db import (
+    Account,
+    AccountDraft,
+    create_first_admin,
+    first_admin_required,
+    register_borrower,
+)
 from src.db import (
     ItemDraft,
     LoanDraft,
@@ -21,6 +28,7 @@ from src.db import (
     init_db,
     return_item,
 )
+from src.inventory_db import list_items
 from src.loans_db import list_active_loans, load_active_loan_list
 from src.main import main
 from src.waitlist_db import WaitlistDraft, join_waitlist, load_waitlist
@@ -57,7 +65,9 @@ class ApplicationTests(unittest.TestCase):
             data_root = self.root / "Library" / "Application Support"
         self.db_path = data_root / "EngInventory" / "inventory.db"
 
-    def run_app(self, use_window, use_dialog) -> None:
+    def run_app(
+        self, use_window, use_dialog, *, with_admin: bool = True
+    ) -> None:
         dialog_errors = []
 
         def app_exec() -> int:
@@ -68,6 +78,8 @@ class ApplicationTests(unittest.TestCase):
                 and widget.windowTitle() == "EngInventory"
             )
             try:
+                if with_admin:
+                    self.app.processEvents()
                 use_window(window)
             finally:
                 window.close()
@@ -86,7 +98,18 @@ class ApplicationTests(unittest.TestCase):
                 dialog.reject()
             return dialog.result()
 
+        sign_in = (
+            patch(
+                "src.ui.inventory_window.open_sign_in_dialog",
+                return_value=Account(
+                    1, "lab-admin", "Test Admin", "Admin", None
+                ),
+            )
+            if with_admin
+            else nullcontext()
+        )
         with (
+            sign_in,
             patch.object(QtWidgets, "QApplication", return_value=self.app),
             patch.object(self.app, "exec", side_effect=app_exec),
             patch.object(QtWidgets.QDialog, "exec", dialog_exec),
@@ -94,6 +117,187 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(main(), 0)
         if dialog_errors:
             raise dialog_errors[0]
+
+    def assert_inventory_is_locked(self, window) -> None:
+        """Check the shell has headers and no session data."""
+        table = window.findChild(QtWidgets.QTableWidget)
+        self.assertEqual(table.horizontalHeaderItem(2).text(), "Name")
+        self.assertEqual(table.rowCount(), 0)
+        self.assertFalse(table.isEnabled())
+        search = window.findChild(QtWidgets.QLineEdit)
+        self.assertEqual(search.text(), "")
+        self.assertFalse(search.isEnabled())
+        panel = window.findChild(QtWidgets.QSplitter).widget(1)
+        photo, details = panel.findChildren(QtWidgets.QLabel)
+        self.assertTrue(photo.pixmap().isNull())
+        self.assertEqual(details.text(), "")
+        self.assertEqual(panel.findChild(QtWidgets.QListWidget).count(), 0)
+        self.assertEqual(panel.findChild(QtWidgets.QComboBox).count(), 0)
+
+    def test_first_admin_setup_only_loads_items_after_success(self) -> None:
+        self.seed_multimeter_loan(quantity=1)
+        sample_password = "first admin test passphrase"
+
+        def use_window(window) -> None:
+            self.assert_inventory_is_locked(window)
+            self.app.processEvents()
+            table = window.findChild(QtWidgets.QTableWidget)
+            self.assertEqual(table.rowCount(), 1)
+            self.assertTrue(table.isEnabled())
+            self.assertFalse(first_admin_required(self.db_path))
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Create Admin")
+            self.assert_inventory_is_locked(dialog.parentWidget())
+            saved_items.assert_not_called()
+            active_loans.assert_not_called()
+            login, display_name, password, confirmation = dialog.findChildren(
+                QtWidgets.QLineEdit
+            )
+            self.assertEqual(
+                password.echoMode(), QtWidgets.QLineEdit.EchoMode.Password
+            )
+            login.setText("lab-admin")
+            display_name.setText("Test Admin")
+            password.setText(sample_password)
+            box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            submit = box.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+            submit.click()
+            self.assertTrue(first_admin_required(self.db_path))
+            self.assertTrue(
+                any(
+                    label.text() == "The passwords must match."
+                    for label in dialog.findChildren(QtWidgets.QLabel)
+                )
+            )
+            confirmation.setText(sample_password)
+            submit.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with (
+            patch(
+                "src.ui.inventory_window.list_items", wraps=list_items
+            ) as saved_items,
+            patch(
+                "src.ui.inventory_window.load_active_loan_list",
+                wraps=load_active_loan_list,
+            ) as active_loans,
+        ):
+            self.run_app(use_window, use_dialog, with_admin=False)
+        saved_items.assert_called_once_with(self.db_path)
+        active_loans.assert_called_once_with(self.db_path)
+
+    def test_sign_out_locks_inventory_and_borrower_roles_can_browse(
+        self,
+    ) -> None:
+        self.seed_multimeter_loan(quantity=1)
+        password_text = "sample account test passphrase"
+        admin = create_first_admin(
+            self.db_path,
+            login_name="lab-admin",
+            display_name="Test Admin",
+            password=password_text,
+        )
+        for role, school_id in (("Student", "00123"), ("Faculty", "00456")):
+            register_borrower(
+                self.db_path,
+                admin,
+                AccountDraft(role.lower(), role, role, school_id),
+                password_text,
+            )
+        logins = iter(("lab-admin", "student", "faculty"))
+
+        def use_window(window) -> None:
+            self.app.processEvents()
+            table = window.findChild(QtWidgets.QTableWidget)
+            table.selectRow(0)
+            panel = window.findChild(QtWidgets.QSplitter).widget(1)
+            loans = panel.findChild(QtWidgets.QListWidget)
+            self.assertEqual(loans.count(), 1)
+            controls = {
+                button.text(): button
+                for button in window.findChildren(QtWidgets.QPushButton)
+            }
+            admin_controls = [
+                controls[name]
+                for name in (
+                    "Add Item",
+                    "Reports",
+                    "Undo Last Return",
+                    "Overdue",
+                )
+            ]
+            self.assertTrue(
+                all(button.isVisible() for button in admin_controls)
+            )
+            search = window.findChild(QtWidgets.QLineEdit)
+            search.setText("mul")
+            self.assertEqual(table.rowCount(), 1)
+
+            for _ in range(2):
+                controls["Sign Out"].click()
+                self.assert_inventory_is_locked(window)
+                self.assertTrue(
+                    all(not button.isEnabled() for button in admin_controls)
+                )
+                self.app.processEvents()
+                self.assertEqual(table.rowCount(), 1)
+                self.assertTrue(search.isEnabled())
+                self.assertTrue(
+                    all(not button.isVisible() for button in admin_controls)
+                )
+                table.selectRow(0)
+                self.assertEqual(loans.count(), 0)
+                self.assertIn(
+                    "Multimeter",
+                    panel.findChildren(QtWidgets.QLabel)[1].text(),
+                )
+                controls["Reports"].menu().actions()[0].trigger()
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Sign In")
+            self.assert_inventory_is_locked(dialog.parentWidget())
+            name = next(logins)
+            login, password = dialog.findChildren(QtWidgets.QLineEdit)
+            login.setText(name)
+            box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            submit = box.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+            if name == "lab-admin":
+                password.setText("wrong password")
+                submit.click()
+                self.assert_inventory_is_locked(dialog.parentWidget())
+                self.assertTrue(
+                    any(
+                        label.text() == "Login name or password is incorrect."
+                        for label in dialog.findChildren(QtWidgets.QLabel)
+                    )
+                )
+            password.setText(password_text)
+            submit.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with patch(
+            "src.ui.inventory_window.load_active_loan_list",
+            wraps=load_active_loan_list,
+        ) as active_loans:
+            self.run_app(use_window, use_dialog, with_admin=False)
+        active_loans.assert_called_once_with(self.db_path)
+
+    def test_dismissing_sign_in_closes_the_empty_window(self) -> None:
+        self.seed_multimeter_loan(quantity=1)
+
+        def use_window(window) -> None:
+            self.app.processEvents()
+            self.assertFalse(window.isVisible())
+            self.assert_inventory_is_locked(window)
+
+        self.run_app(
+            use_window, lambda dialog: dialog.reject(), with_admin=False
+        )
 
     def test_reports_menu_saves_both_csvs_and_cancel_skips_export(
         self,

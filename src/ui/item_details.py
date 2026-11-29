@@ -6,6 +6,7 @@ from sqlite3 import Row
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..accounts_db import Account
 from ..waitlist_db import count_waitlist_requests, list_ready_requests
 from .borrow_dialog import open_borrow_dialog
 from .pickup_dialog import open_pickup_dialog
@@ -17,6 +18,7 @@ def create_item_details_panel(
     db_path: Path,
     active_loans_for_item: Callable[[int], list[Row]],
     on_loan_changed: Callable[[int | None], None],
+    current_account: Callable[[], Account | None],
 ) -> tuple[QtWidgets.QWidget, Callable[[Row | None, str | None], None]]:
     """Build the details panel and return its item display callback.
 
@@ -115,7 +117,7 @@ def create_item_details_panel(
             f"Condition: {condition}\n"
             f"Storage location: {item['storage_location']}"
         )
-        if condition == "Good":
+        if condition == "Good" and selected_item is not None:
             waiting = count_waitlist_requests(db_path, item["item_id"])
             if waiting or available <= 0:
                 details += f"\nWaiting: {waiting}"
@@ -124,7 +126,9 @@ def create_item_details_panel(
     def show_item(item: Row | None, condition: str | None) -> None:
         """Display the selected condition or reset the panel."""
         nonlocal selected_item
-        selected_item = item if condition == "Good" else None
+        account = current_account()
+        admin = account is not None and account.role == "Admin"
+        selected_item = item if condition == "Good" and admin else None
         out_of_stock = (
             selected_item is not None
             and selected_item["available_quantity"] <= 0
@@ -142,7 +146,9 @@ def create_item_details_panel(
 
         if item is None or condition is None:
             photo_label.clear()
-            details_label.setText(selection_prompt)
+            details_label.setText(
+                selection_prompt if account is not None else ""
+            )
             return
 
         show_details(item, condition)
