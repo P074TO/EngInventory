@@ -16,6 +16,7 @@ from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
+from .reports_menu import create_reports_button
 
 
 def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
@@ -100,6 +101,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(add_item_button)
     toolbar.addWidget(overdue_button)
     toolbar.addWidget(undo_button)
+    toolbar.addWidget(create_reports_button(window, db_path))
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
 

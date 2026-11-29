@@ -35,7 +35,7 @@ _STOCK_SQL = """
         SELECT
             items.item_id, items.name, items.quantity, items.condition,
             items.storage_location, items.image_filename, items.serial_no,
-            items.category,
+            items.category, items.manufacturer, items.model, items.date_acquired,
             COALESCE(loan_counts.active_count, 0) AS active_count,
             COALESCE(ready_counts.ready_count, 0) AS ready_count,
             CASE items.condition
@@ -74,7 +74,8 @@ _STOCK_SQL = """
         serial_no, category,
         quantity - lost_quantity - damaged_quantity AS good_quantity,
         damaged_quantity, lost_quantity, unloaned_good_quantity,
-        unloaned_good_quantity - ready_count AS available_balance
+        unloaned_good_quantity - ready_count AS available_balance,
+        manufacturer, model, date_acquired
     FROM stock_balance
 """
 

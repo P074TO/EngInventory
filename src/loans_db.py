@@ -207,6 +207,27 @@ def list_active_loans(
         return connection.execute(select_sql, parameters).fetchall()
 
 
+def list_loan_history(db_path: Path) -> list[sqlite3.Row]:
+    """Read active and returned loans with item names for export.
+
+    For m loans and n items, the query takes O(m log n) time with
+    primary-key lookups and uses O(m) space for the result.
+    """
+    select_sql = """
+        SELECT loans.loan_id, loans.item_id, items.name AS item_name,
+               loans.borrower_id, loans.borrower_name, loans.borrower_role,
+               loans.purpose, loans.borrowed_at, loans.due_date,
+               loans.returned_at, loans.return_condition,
+               CASE WHEN loans.returned_at IS NULL THEN 'Active'
+                    ELSE 'Returned' END AS status
+        FROM loans
+        LEFT JOIN items ON items.item_id = loans.item_id
+    """
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        return connection.execute(select_sql).fetchall()
+
+
 def list_overdue_loans(db_path: Path, today: date) -> list[sqlite3.Row]:
     """Return open loans due before today, earliest due date first.
 

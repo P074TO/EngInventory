@@ -95,6 +95,58 @@ class ApplicationTests(unittest.TestCase):
         if dialog_errors:
             raise dialog_errors[0]
 
+    def test_reports_menu_saves_both_csvs_and_cancel_skips_export(
+        self,
+    ) -> None:
+        self.seed_multimeter_loan(quantity=1)
+        inventory = self.root / "saved-inventory.csv"
+        history = self.root / "saved-history.csv"
+        cancelled = self.root / "cancelled.csv"
+        destinations = iter(
+            ((inventory, True), (history, True), (cancelled, False))
+        )
+
+        def use_window(window) -> None:
+            button = next(
+                child
+                for child in window.findChildren(QtWidgets.QPushButton)
+                if child.text() == "Reports"
+            )
+            inventory_report, loan_report = button.menu().actions()
+            inventory_report.trigger()
+            loan_report.trigger()
+            inventory_report.trigger()
+
+        def use_dialog(dialog) -> None:
+            self.assertIsInstance(dialog, QtWidgets.QFileDialog)
+            self.assertEqual(dialog.defaultSuffix(), "csv")
+            destination, accept = next(destinations)
+            dialog.selectFile(str(destination))
+            if accept:
+                dialog.accept()
+            else:
+                dialog.reject()
+
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch.object(QtWidgets.QMessageBox, "information") as saved,
+        ):
+            self.run_app(use_window, use_dialog)
+
+        warning.assert_not_called()
+        self.assertEqual(saved.call_count, 2)
+        self.assertTrue(
+            inventory.read_text(encoding="utf-8-sig").startswith(
+                "Item ID,Name,"
+            )
+        )
+        self.assertTrue(
+            history.read_text(encoding="utf-8-sig").startswith(
+                "Loan ID,Item ID,"
+            )
+        )
+        self.assertFalse(cancelled.exists())
+
     def test_overdue_alert_opens_at_launch_and_refreshes_on_demand(
         self,
     ) -> None:
@@ -508,7 +560,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(returned[0], "Damaged")
         self.assertIsNotNone(returned[1])
 
-    def seed_undo_loan(self, quantity: int) -> tuple[LoanDraft, int]:
+    def seed_multimeter_loan(self, quantity: int) -> tuple[LoanDraft, int]:
         """Create one loan on an item with the requested quantity."""
         init_db(self.db_path)
         item_id = add_item(
@@ -538,7 +590,7 @@ class ApplicationTests(unittest.TestCase):
     def test_undo_targets_the_latest_return_and_refreshes_the_panel(
         self,
     ) -> None:
-        draft, latest_return_id = self.seed_undo_loan(quantity=2)
+        draft, latest_return_id = self.seed_multimeter_loan(quantity=2)
         older_return_id = borrow_item(
             self.db_path, replace(draft, borrower_name="Other Borrower")
         )
@@ -620,7 +672,7 @@ class ApplicationTests(unittest.TestCase):
         self.run_app(use_window, save_return)
 
     def test_blocked_undo_keeps_the_candidate(self) -> None:
-        draft, loan_id = self.seed_undo_loan(quantity=1)
+        draft, loan_id = self.seed_multimeter_loan(quantity=1)
         buttons = QtWidgets.QMessageBox.StandardButton
 
         def use_window(window) -> None:
