@@ -16,6 +16,7 @@ from ..inventory_db import get_item, list_items
 from ..loans_db import load_active_loan_list, undo_return
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
+from .backup_menu import create_backup_button
 from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
 from .register_dialog import open_register_dialog
@@ -48,6 +49,9 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     accounts_menu = QtWidgets.QMenu(accounts_button)
     register_action = accounts_menu.addAction("Register Borrower…")
     accounts_button.setMenu(accounts_menu)
+    backup_button = create_backup_button(
+        window, db_path, is_admin, lambda: sign_out()
+    )
     sign_out_button = QtWidgets.QPushButton("Sign Out")
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
@@ -113,6 +117,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(undo_button)
     toolbar.addWidget(reports_button)
     toolbar.addWidget(accounts_button)
+    toolbar.addWidget(backup_button)
     toolbar.addWidget(sign_out_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
@@ -451,6 +456,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
             undo_button,
             reports_button,
             accounts_button,
+            backup_button,
         ):
             control.setVisible(admin or not signed_in)
             control.setEnabled(admin)
