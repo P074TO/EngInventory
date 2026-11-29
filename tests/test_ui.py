@@ -112,7 +112,7 @@ class ApplicationTests(unittest.TestCase):
                 for child in window.findChildren(QtWidgets.QPushButton)
                 if child.text() == "Reports"
             )
-            inventory_report, loan_report = button.menu().actions()
+            inventory_report, loan_report, _ = button.menu().actions()
             inventory_report.trigger()
             loan_report.trigger()
             inventory_report.trigger()
@@ -146,6 +146,73 @@ class ApplicationTests(unittest.TestCase):
             )
         )
         self.assertFalse(cancelled.exists())
+
+    def test_reports_date_form_validates_saves_and_cancels(self) -> None:
+        _, loan_id = self.seed_multimeter_loan(quantity=1)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "UPDATE loans SET borrowed_at = ? WHERE loan_id = ?",
+                ("2026-11-24 16:00:00", loan_id),
+            )
+            connection.commit()
+
+        destination = self.root / "date-filtered.csv"
+        displayed_forms = []
+
+        def use_window(window) -> None:
+            button = next(
+                child
+                for child in window.findChildren(QtWidgets.QPushButton)
+                if child.text() == "Reports"
+            )
+            action = button.menu().actions()[2]
+            action.trigger()
+            action.trigger()
+
+        def use_dialog(dialog) -> None:
+            if isinstance(dialog, QtWidgets.QFileDialog):
+                self.assertEqual(displayed_forms, ["dates"])
+                dialog.selectFile(str(destination))
+                dialog.accept()
+                return
+
+            self.assertEqual(dialog.windowTitle(), "Loan history dates (PHT)")
+            displayed_forms.append("dates")
+            box = dialog.findChild(QtWidgets.QDialogButtonBox)
+            if len(displayed_forms) == 2:
+                box.button(
+                    QtWidgets.QDialogButtonBox.StandardButton.Cancel
+                ).click()
+                return
+
+            first, last = dialog.findChildren(QtWidgets.QDateEdit)
+            first.setDate(QtCore.QDate(2026, 11, 26))
+            last.setDate(QtCore.QDate(2026, 11, 25))
+            ok_button = box.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok
+            )
+            ok_button.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+            )
+            first.setDate(last.date())
+            ok_button.click()
+            self.assertEqual(
+                dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+            )
+
+        with (
+            patch.object(QtWidgets.QMessageBox, "warning") as warning,
+            patch.object(QtWidgets.QMessageBox, "information") as saved,
+        ):
+            self.run_app(use_window, use_dialog)
+
+        warning.assert_called_once()
+        self.assertIn("From date", warning.call_args.args[2])
+        saved.assert_called_once()
+        csv_text = destination.read_text(encoding="utf-8-sig")
+        self.assertIn("2026-11-24 16:00:00", csv_text)
+        self.assertEqual(displayed_forms, ["dates", "dates"])
 
     def test_overdue_alert_opens_at_launch_and_refreshes_on_demand(
         self,

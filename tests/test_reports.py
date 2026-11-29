@@ -115,6 +115,71 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(rows[0]["Returned At (UTC)"])
         self.assertEqual(rows[1]["Returned At (UTC)"], "")
 
+    def test_loan_date_filter_includes_both_philippine_dates(self) -> None:
+        item_id = add_item(self.db_path, replace(self.equipment, quantity=5))
+        draft = replace(self.loan, item_id=item_id)
+        loan_ids = [borrow_item(self.db_path, draft) for _ in range(5)]
+        timestamps = [
+            "2026-11-26 16:00:00",
+            "2026-11-24 16:00:00",
+            "2026-11-24 15:59:59",
+            "2026-11-26 15:59:59",
+            "2026-11-24 16:00:00",
+        ]
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.executemany(
+                "UPDATE loans SET borrowed_at = ? WHERE loan_id = ?",
+                zip(timestamps, loan_ids, strict=True),
+            )
+            connection.commit()
+
+        path = self.folder / "filtered.csv"
+        for first, last, expected_ids in (
+            (
+                date(2026, 11, 25),
+                date(2026, 11, 26),
+                [loan_ids[1], loan_ids[4], loan_ids[3]],
+            ),
+            (
+                date(2026, 11, 25),
+                date(2026, 11, 25),
+                [loan_ids[1], loan_ids[4]],
+            ),
+            (date(2026, 11, 28), date(2026, 11, 28), []),
+            (
+                date.min,
+                date.max,
+                [
+                    loan_ids[2],
+                    loan_ids[1],
+                    loan_ids[4],
+                    loan_ids[3],
+                    loan_ids[0],
+                ],
+            ),
+        ):
+            with self.subTest(first=first, last=last):
+                export_loan_history_csv(
+                    self.db_path, path, date_range=(first, last)
+                )
+                with path.open(encoding="utf-8-sig", newline="") as stream:
+                    reader = csv.DictReader(stream)
+                    self.assertIn("Borrowed At (UTC)", reader.fieldnames or [])
+                    self.assertEqual(
+                        [int(row["Loan ID"]) for row in reader], expected_ids
+                    )
+
+    def test_reversed_dates_leave_an_existing_file_intact(self) -> None:
+        path = self.folder / "existing.csv"
+        path.write_text("Previous export", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "From date"):
+            export_loan_history_csv(
+                self.db_path,
+                path,
+                date_range=(date(2026, 11, 26), date(2026, 11, 25)),
+            )
+        self.assertEqual(path.read_text(encoding="utf-8"), "Previous export")
+
     def test_empty_export_writes_headers(self) -> None:
         path = self.folder / "empty.csv"
         export_inventory_csv(self.db_path, path)

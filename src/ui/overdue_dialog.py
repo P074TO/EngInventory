@@ -1,13 +1,12 @@
 """Display current overdue loans on launch or by request."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtWidgets
 
+from ..app_time import PHILIPPINE_TIME
 from ..loans_db import list_overdue_loans
-
-_PHILIPPINE_TIME = timezone(timedelta(hours=8), "PHT")
 
 
 def open_overdue_dialog(
@@ -20,7 +19,7 @@ def open_overdue_dialog(
 
     Fill k rows in O(k) time after reading and ordering overdue loans.
     """
-    today = datetime.now(_PHILIPPINE_TIME).date()
+    today = datetime.now(PHILIPPINE_TIME).date()
     loans = list_overdue_loans(db_path, today)
     if only_if_overdue and not loans:
         return
