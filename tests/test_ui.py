@@ -67,7 +67,12 @@ class ApplicationTests(unittest.TestCase):
         self.db_path = data_root / "EngInventory" / "inventory.db"
 
     def run_app(
-        self, use_window, use_dialog, *, with_admin: bool = True
+        self,
+        use_window,
+        use_dialog,
+        *,
+        with_admin: bool = True,
+        seed_samples: bool = False,
     ) -> None:
         dialog_errors = []
 
@@ -109,8 +114,14 @@ class ApplicationTests(unittest.TestCase):
             if with_admin
             else nullcontext()
         )
+        sample_setup = (
+            nullcontext()
+            if seed_samples
+            else patch("src.main.create_demo_database", side_effect=init_db)
+        )
         with (
             sign_in,
+            sample_setup,
             patch.object(QtWidgets, "QApplication", return_value=self.app),
             patch.object(self.app, "exec", side_effect=app_exec),
             patch.object(QtWidgets.QDialog, "exec", dialog_exec),
@@ -154,6 +165,39 @@ class ApplicationTests(unittest.TestCase):
         self.run_app(lambda _: None, lambda dialog: dialog.reject())
         self.assertTrue(lock.tryLock(0))
         lock.unlock()
+
+    def test_first_run_seeds_samples_once(self) -> None:
+        def check_samples(window) -> None:
+            table = window.findChild(QtWidgets.QTableWidget)
+            names = {
+                table.item(row, 2).text() for row in range(table.rowCount())
+            }
+            self.assertEqual(
+                names,
+                {"Digital Multimeter", "Soldering Station", "Torque Wrench"},
+            )
+            self.assertEqual(len(list_items(self.db_path)), 3)
+
+        self.assertFalse(self.db_path.exists())
+        self.run_app(
+            check_samples, lambda dialog: dialog.reject(), seed_samples=True
+        )
+        self.run_app(
+            check_samples, lambda dialog: dialog.reject(), seed_samples=True
+        )
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("DELETE FROM items")
+            connection.commit()
+
+        def check_empty(window) -> None:
+            self.assertEqual(
+                window.findChild(QtWidgets.QTableWidget).rowCount(), 0
+            )
+
+        self.run_app(
+            check_empty, lambda dialog: dialog.reject(), seed_samples=True
+        )
 
     def test_first_admin_setup_only_loads_items_after_success(self) -> None:
         self.seed_multimeter_loan(quantity=1)

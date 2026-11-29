@@ -6,6 +6,7 @@ from PySide6 import QtCore, QtWidgets
 
 from .app_paths import get_database_path
 from .audit import sync_audit_log
+from .bootstrap import create_demo_database
 from .db import init_db
 from .ui.inventory_window import create_inventory_window
 
@@ -29,7 +30,10 @@ def main() -> int:
         return 1
 
     try:
-        init_db(db_path)
+        if db_path.exists():
+            init_db(db_path)
+        else:
+            create_demo_database(db_path)
         sync_audit_log(db_path)
         window = create_inventory_window(db_path)
         window.show()
