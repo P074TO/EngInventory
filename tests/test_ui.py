@@ -6,7 +6,7 @@ import sys
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -36,6 +36,12 @@ class ApplicationTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        # Freeze the alert clock just past midnight in the Philippines.
+        clock = self.enterContext(
+            patch("src.ui.overdue_dialog.datetime", wraps=datetime)
+        )
+        instant = datetime(2026, 11, 24, 16, 1, tzinfo=UTC)
+        clock.now.side_effect = lambda tz=None: instant.astimezone(tz or UTC)
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         self.enterContext(
             patch.dict(
@@ -88,6 +94,92 @@ class ApplicationTests(unittest.TestCase):
             self.assertEqual(main(), 0)
         if dialog_errors:
             raise dialog_errors[0]
+
+    def test_overdue_alert_opens_at_launch_and_refreshes_on_demand(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        item_id = add_item(
+            self.db_path,
+            ItemDraft(
+                name="Multimeter",
+                category="Measurement",
+                manufacturer="Demo",
+                model="DM-100",
+                serial_no="DEMO-001",
+                condition="Good",
+                storage_location="Cabinet A",
+                quantity=3,
+                date_acquired=date(2026, 11, 22),
+            ),
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 24),
+        )
+        later_id = borrow_item(self.db_path, draft)
+        earlier_id = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 23))
+        )
+        borrow_item(self.db_path, replace(draft, due_date=date(2026, 11, 25)))
+        alert_rows: list[list[tuple[str, str]]] = []
+
+        def use_window(window) -> None:
+            self.app.processEvents()
+            self.assertEqual(
+                alert_rows, [[(str(earlier_id), "2"), (str(later_id), "1")]]
+            )
+
+            return_item(self.db_path, earlier_id, "Good")
+            overdue_button = next(
+                button
+                for button in window.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Overdue"
+            )
+            overdue_button.click()
+            self.assertEqual(alert_rows[-1], [(str(later_id), "1")])
+            self.assertEqual(len(alert_rows), 2)
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Overdue loans")
+            table = dialog.findChild(QtWidgets.QTableWidget)
+            self.assertIsNotNone(table)
+            alert_rows.append(
+                [
+                    (table.item(row, 0).text(), table.item(row, 4).text())
+                    for row in range(table.rowCount())
+                ]
+            )
+            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+            buttons.button(
+                QtWidgets.QDialogButtonBox.StandardButton.Close
+            ).click()
+
+        self.run_app(use_window, use_dialog)
+
+    def test_empty_overdue_alert_only_opens_on_demand(self) -> None:
+        messages: list[str] = []
+
+        def use_window(window) -> None:
+            self.app.processEvents()
+            self.assertEqual(messages, [])
+            overdue_button = next(
+                button
+                for button in window.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Overdue"
+            )
+            overdue_button.click()
+            self.assertEqual(messages, ["No overdue loans."])
+
+        def use_dialog(dialog) -> None:
+            messages.append(dialog.findChild(QtWidgets.QLabel).text())
+            dialog.reject()
+
+        self.run_app(use_window, use_dialog)
 
     def test_add_refreshes_table_and_selection_updates_details_panel(self):
         photo_path = self.root / "meter.png"

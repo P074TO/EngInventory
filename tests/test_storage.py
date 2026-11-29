@@ -20,7 +20,11 @@ from src.db import (
     list_items,
     return_item,
 )
-from src.loans_db import list_active_loans, load_active_loan_list
+from src.loans_db import (
+    list_active_loans,
+    list_overdue_loans,
+    load_active_loan_list,
+)
 
 
 class StorageTests(unittest.TestCase):
@@ -132,6 +136,52 @@ class StorageTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[:2], ("00123", "Good"))
         self.assertIsNotNone(row[2])
+
+    def test_overdue_loans_omit_closed_and_due_today_and_sort_ties(self):
+        today = date(2026, 11, 25)
+        item_id = add_item(self.db_path, replace(self.draft, quantity=7))
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 24),
+        )
+        later_id = borrow_item(self.db_path, draft)
+        first_tie = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 22))
+        )
+        closed_id = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 20))
+        )
+        second_tie = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 22))
+        )
+        borrow_item(self.db_path, replace(draft, due_date=today))
+        borrow_item(self.db_path, replace(draft, due_date=date(2026, 11, 26)))
+        invalid_id = borrow_item(self.db_path, draft)
+        return_item(self.db_path, closed_id, "Good")
+        # Older data may have manually edited dates in the SQLite file.
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "UPDATE loans SET due_date = ? WHERE loan_id = ?",
+                ("2026-02-31", invalid_id),
+            )
+            connection.commit()
+
+        overdue = list_overdue_loans(self.db_path, today)
+        self.assertEqual(
+            [row["loan_id"] for row in overdue],
+            [first_tie, second_tie, later_id],
+        )
+        self.assertEqual(overdue[0]["item_name"], "Multimeter")
+        self.assertEqual(overdue[0]["borrower_name"], "Example Borrower")
+        self.assertEqual(overdue[0]["due_date"], "2026-11-22")
+        self.assertEqual(overdue[0]["days_overdue"], 3)
+        self.assertEqual(
+            list_overdue_loans(self.db_path, date(2026, 11, 22)), []
+        )
 
     def test_list_active_loans_filters_by_item_and_orders_by_due_date(
         self,

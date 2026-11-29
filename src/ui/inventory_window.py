@@ -13,6 +13,7 @@ from ..loans_db import load_active_loan_list
 from ..photos import get_thumbnail_path
 from .add_item_dialog import open_add_item_dialog
 from .item_details import create_item_details_panel
+from .overdue_dialog import open_overdue_dialog
 
 
 def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
@@ -29,6 +30,10 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     window.resize(1050, 540)
 
     add_item_button = QtWidgets.QPushButton("Add Item")
+    overdue_button = QtWidgets.QPushButton("Overdue")
+    overdue_button.clicked.connect(
+        lambda: open_overdue_dialog(window, db_path)
+    )
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
         "Search by name, item ID, or serial number"
@@ -89,6 +94,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(search_input, stretch=1)
     toolbar.addWidget(category_filter)
     toolbar.addWidget(add_item_button)
+    toolbar.addWidget(overdue_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
 

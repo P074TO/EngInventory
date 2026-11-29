@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from .dsa.linked_list import LinkedList
+from .dsa.min_heap import MinHeap
 from .inventory_db import get_available_quantity
 from .waitlist_db import promote_next_request
 
@@ -204,6 +205,38 @@ def list_active_loans(
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
         return connection.execute(select_sql, parameters).fetchall()
+
+
+def list_overdue_loans(db_path: Path, today: date) -> list[sqlite3.Row]:
+    """Return open loans due before today, earliest due date first.
+
+    Scan m loans with the current schema and join matching items by
+    primary key. Heap ordering k matches takes O(k log k) time
+    and O(k) space.
+    """
+    select_sql = """
+        SELECT loans.loan_id, items.name AS item_name, loans.borrower_name,
+               loans.due_date,
+               CAST(julianday(:today) - julianday(loans.due_date) AS INTEGER)
+                   AS days_overdue
+        FROM loans
+        JOIN items ON items.item_id = loans.item_id
+        WHERE loans.returned_at IS NULL
+          AND loans.due_date < :today
+          -- A malformed legacy date cannot establish that a loan is overdue.
+          AND date(loans.due_date, '+0 days') = loans.due_date
+    """
+    heap = MinHeap[tuple[str, int], sqlite3.Row]()
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(select_sql, {"today": today.isoformat()})
+        # ISO due dates sort in chronological order as text.
+        heap.heapify(((row["due_date"], row["loan_id"]), row) for row in rows)
+
+    ordered: list[sqlite3.Row] = []
+    while not heap.is_empty():
+        ordered.append(heap.extract_min())
+    return ordered
 
 
 def load_active_loan_list(db_path: Path) -> LinkedList[sqlite3.Row]:
