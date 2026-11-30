@@ -40,7 +40,7 @@ def main(*, demo: bool = False) -> int:
         else:
             create_demo_database(db_path)
         sync_audit_log(db_path)
-        window = create_inventory_window(db_path)
+        window = create_inventory_window(db_path, demo=demo)
         if demo:
             window.setWindowTitle("EngInventory — Demo")
         window.show()

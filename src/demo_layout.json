@@ -1,0 +1,19 @@
+{
+  "start": "Dispensing counter",
+  "connections": [
+    ["Dispensing counter", "Main aisle entrance"],
+    ["Main aisle entrance", "Cross aisle"],
+    ["Main aisle entrance", "Rack A access"],
+    ["Cross aisle", "Rack A access"],
+    ["Cross aisle", "Bench B access"],
+    ["Cross aisle", "Rack C access"],
+    ["Bench B access", "Service shelf access"],
+    ["Rack C access", "Service shelf access"]
+  ],
+  "locations": {
+    "Rack A": "Rack A access",
+    "Bench B": "Bench B access",
+    "Rack C": "Rack C access",
+    "Service Shelf": "Service shelf access"
+  }
+}
