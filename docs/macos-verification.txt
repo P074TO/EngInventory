@@ -1,0 +1,16 @@
+Environment: macOS 27.0.1 arm64, Python 3.11.18, Qt 6.12.0, offscreen Qt
+Verification time: 2026-11-26T08:57:29+08:00
+Forced close: PASS. SQLite quick_check passed, kept 5,000 committed records, and rolled back the open write.
+Startup to visible sign-in: 214.3 ms
+Submit sign-in through visible 5,000-row catalog: 217.9 ms
+Qt search (set search text through queued paints, seven runs per query)
+  Exact item ID (1 rows): median 0.43 ms, max 0.87 ms
+  Exact serial (1 rows): median 0.42 ms, max 0.52 ms
+  Focused name prefix (100 rows): median 2.58 ms, max 2.68 ms
+  Broad name prefix (2,101 rows): median 18.56 ms, max 24.65 ms
+  Clear search (5,000 rows): median 31.52 ms, max 39.58 ms
+Single instance recovery: PASS. The real app entry point reopened after the killed writer left the application lock behind.
+Lookup (300 identical seeded ID hits, median microseconds, excludes index construction)
+  Linear scan: 14.271 µs
+  Custom binary search: 0.917 µs
+  Custom hash lookup: 0.250 µs
