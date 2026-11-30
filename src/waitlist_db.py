@@ -160,3 +160,28 @@ def list_ready_requests(
         return connection.execute(
             select_sql, (item_id, owner_account_id, owner_account_id)
         ).fetchall()
+
+
+def list_pickup_board(
+    db_path: Path, *, owner_account_id: int | None
+) -> list[sqlite3.Row]:
+    """List uncollected reservations across items in FIFO request order.
+
+    Scan w requests and join each result to its item by indexed ID.
+    None denotes an Admin view. Borrower views require their account ID.
+    """
+    query = """
+        SELECT request_id, items.name, waitlist_requests.borrower_name
+        FROM waitlist_requests
+        JOIN items USING (item_id)
+        WHERE promotion_loan_id IS NOT NULL AND pickup_loan_id IS NULL
+    """
+    parameters = ()
+    if owner_account_id is not None:
+        query += " AND owner_account_id = ?"
+        parameters = (owner_account_id,)
+    query += " ORDER BY request_id"
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        return connection.execute(query, parameters).fetchall()

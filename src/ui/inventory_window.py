@@ -18,7 +18,9 @@ from ..loans_db import load_active_loan_list, undo_return
 from ..photos import get_thumbnail_path
 from ..search_metrics import record_search_timing
 from .add_item_dialog import open_add_item_dialog
+from .appearance import make_theme_toggle
 from .backup_menu import create_backup_button
+from .bonus_dialogs import open_pickup_board, open_scan_dialog, open_statistics
 from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
 from .register_dialog import open_register_dialog
@@ -55,6 +57,15 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     backup_button = create_backup_button(
         window, db_path, is_admin, lambda: sign_out()
     )
+    tools_button = QtWidgets.QPushButton("Tools")
+    tools_menu = QtWidgets.QMenu(tools_button)
+    tools_button.setMenu(tools_menu)
+    pickup_board_action = tools_menu.addAction("Ready for Pickup…")
+    statistics_action = tools_menu.addAction("Inventory Statistics…")
+    scan_action = tools_menu.addAction("Scan Item ID…")
+    dark_mode_action = tools_menu.addAction("Dark Mode")
+    dark_mode_action.setCheckable(True)
+    dark_mode_action.toggled.connect(make_theme_toggle())
     sign_out_button = QtWidgets.QPushButton("Sign Out")
     search_input = QtWidgets.QLineEdit()
     search_input.setPlaceholderText(
@@ -122,6 +133,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     toolbar.addWidget(reports_button)
     toolbar.addWidget(accounts_button)
     toolbar.addWidget(backup_button)
+    toolbar.addWidget(tools_button)
     toolbar.addWidget(sign_out_button)
     layout.addLayout(toolbar)
     layout.addWidget(no_matches_label)
@@ -134,6 +146,7 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     names_by_prefix = Trie()
     active_loans = LinkedList[Row]()
     return_history = Stack[int]()
+    scanned_item_id: int | None = None
 
     def selected_stock_key() -> tuple[int, str] | None:
         """Return the selected item's ID and condition, if any."""
@@ -292,7 +305,18 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         query = search_input.text().strip()
         category = category_filter.currentData()
 
-        if query:
+        if scanned_item_id is not None:
+            item = items_by_id.get(str(scanned_item_id))
+            items = (
+                [item]
+                if item is not None
+                and (
+                    category is None or item["category"].casefold() == category
+                )
+                else []
+            )
+            suggestion_model.setStringList([])
+        elif query:
             items = search_items(query, category)
         elif category is None:
             items = inventory
@@ -317,6 +341,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
 
     def on_search_changed() -> None:
         """Time filtering through the synchronous table update."""
+        nonlocal scanned_item_id
+        scanned_item_id = None
         started = perf_counter()
         apply_filters()
         elapsed_ms = (perf_counter() - started) * 1000
@@ -481,10 +507,51 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         if active_account is not None and is_admin():
             open_register_dialog(window, db_path, active_account)
 
+    def show_pickup_board() -> None:
+        if active_account is None:
+            return
+        try:
+            open_pickup_board(window, db_path, active_account)
+        except SQLiteError:
+            QtWidgets.QMessageBox.warning(
+                window, "Ready for Pickup", "Could not load reservations."
+            )
+
+    def show_statistics() -> None:
+        if not is_admin():
+            return
+        try:
+            open_statistics(window, db_path)
+        except SQLiteError:
+            QtWidgets.QMessageBox.warning(
+                window, "Inventory Statistics", "Could not load statistics."
+            )
+
+    def scan_item() -> None:
+        nonlocal scanned_item_id
+        if active_account is None:
+            return
+        item_id = open_scan_dialog(
+            window, lambda value: items_by_id.contains(str(value))
+        )
+        if item_id is None:
+            return
+        scanned_item_id = item_id
+        with (
+            QtCore.QSignalBlocker(search_input),
+            QtCore.QSignalBlocker(category_filter),
+        ):
+            search_input.setText(str(item_id))
+            category_filter.setCurrentIndex(0)
+        apply_filters()
+        if table.rowCount():
+            table.selectRow(0)
+
     def set_session(account: Account | None) -> None:
         """Replace session data and refresh the controls for this role."""
-        nonlocal active_account, active_loans, return_history
+        nonlocal active_account, active_loans, return_history, scanned_item_id
         active_account = account
+        scanned_item_id = None
         admin = is_admin()
         signed_in = account is not None
         active_loans = load_session_loans()
@@ -504,6 +571,8 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
         ):
             control.setVisible(admin or not signed_in)
             control.setEnabled(admin)
+        tools_button.setEnabled(signed_in)
+        statistics_action.setVisible(admin)
         undo_button.setEnabled(False)
         refresh_items()
 
@@ -528,6 +597,9 @@ def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     delete_item_button.clicked.connect(delete_inventory_item)
     overdue_button.clicked.connect(show_overdue)
     register_action.triggered.connect(register_account)
+    pickup_board_action.triggered.connect(show_pickup_board)
+    statistics_action.triggered.connect(show_statistics)
+    scan_action.triggered.connect(scan_item)
     undo_button.clicked.connect(undo_last_return)
     sign_out_button.clicked.connect(sign_out)
 

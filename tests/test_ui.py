@@ -1228,6 +1228,84 @@ class ApplicationTests(unittest.TestCase):
 
         self.run_app(use_window, lambda _: self.fail("Unexpected dialog"))
 
+    def test_scan_selects_only_the_id_and_dark_mode_is_reversible(
+        self,
+    ) -> None:
+        init_db(self.db_path)
+        draft = ItemDraft(
+            "Multimeter",
+            "Measurement",
+            "Demo",
+            "DM-100",
+            "OTHER-SERIAL",
+            "Good",
+            "Rack A",
+            1,
+            date(2026, 11, 26),
+        )
+        item_id = add_item(self.db_path, draft)
+        add_item(
+            self.db_path,
+            replace(draft, name="Caliper", serial_no=str(item_id)),
+        )
+
+        def use_window(window) -> None:
+            tools_button = next(
+                button
+                for button in window.findChildren(QtWidgets.QPushButton)
+                if button.text() == "Tools"
+            )
+            actions = {
+                action.text(): action
+                for action in tools_button.menu().actions()
+            }
+            actions["Scan Item ID…"].trigger()
+            table = window.findChild(QtWidgets.QTableWidget)
+            self.assertEqual(table.rowCount(), 1)
+            self.assertEqual(table.item(0, 2).text(), "Multimeter")
+            self.assertTrue(table.item(0, 2).isSelected())
+
+            window.findChild(QtWidgets.QLineEdit).clear()
+            self.assertEqual(table.rowCount(), 2)
+
+            theme = actions["Dark Mode"]
+            previous = self.app.palette()
+            try:
+                theme.setChecked(True)
+                self.assertEqual(
+                    self.app.palette().window().color().name(), "#222a33"
+                )
+            finally:
+                theme.setChecked(False)
+            self.assertEqual(self.app.palette(), previous)
+
+        def use_dialog(dialog) -> None:
+            self.assertEqual(dialog.windowTitle(), "Scan Item ID")
+            field = dialog.findChild(QtWidgets.QLineEdit)
+            find = dialog.findChild(QtWidgets.QDialogButtonBox).button(
+                QtWidgets.QDialogButtonBox.StandardButton.Ok
+            )
+            for invalid, message in (
+                ("x-1", "Enter a positive, numeric Item ID."),
+                ("777", "No item matches that ID."),
+            ):
+                field.setText(invalid)
+                find.click()
+                self.assertEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Rejected
+                )
+                self.assertIn(
+                    message,
+                    [
+                        label.text()
+                        for label in dialog.findChildren(QtWidgets.QLabel)
+                    ],
+                )
+            field.setText(f"000{item_id}")
+            find.click()
+
+        self.run_app(use_window, use_dialog)
+
     def test_exact_search_matches_ids_serials_and_new_items(self) -> None:
         init_db(self.db_path)
         equipment = ItemDraft(
