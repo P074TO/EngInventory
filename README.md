@@ -75,4 +75,4 @@ With pip, run `-m unittest discover -s tests` using the virtual environment's Py
 
 ## Windows release status
 
-The source app resolves the Windows data directory through `%LOCALAPPDATA%\EngInventory`. The Windows installer and clean-VM verification are pending. The release checklist documents the files and checks required for the installer.
+The Windows release uses a PyInstaller folder bundle and an Inno Setup installer. Follow the [Windows build and release checklist](docs/release-evidence.md) for build commands, offline VM verification, and GitHub Release preparation.
