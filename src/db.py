@@ -34,12 +34,40 @@ def init_db(db_path: Path) -> None:
 
     with closing(sqlite3.connect(db_path)) as connection:
         connection.executescript(schema_sql)
-        # Keep two app launches from racing to add the photo column.
+        # Serialize column migrations when two app launches open older data.
         connection.execute("BEGIN IMMEDIATE")
         column_rows = connection.execute("PRAGMA table_info(items)").fetchall()
         column_names = [row[1] for row in column_rows]
         if "image_filename" not in column_names:
             connection.execute(
                 "ALTER TABLE items ADD COLUMN image_filename TEXT"
+            )
+        waitlist_columns = connection.execute(
+            "PRAGMA table_info(waitlist_requests)"
+        ).fetchall()
+        waitlist_column_names = [row[1] for row in waitlist_columns]
+        if "promotion_loan_id" not in waitlist_column_names:
+            connection.execute(
+                "ALTER TABLE waitlist_requests ADD COLUMN "
+                "promotion_loan_id INTEGER REFERENCES loans(loan_id)"
+            )
+        if "pickup_loan_id" not in waitlist_column_names:
+            connection.execute(
+                "ALTER TABLE waitlist_requests ADD COLUMN "
+                "pickup_loan_id INTEGER REFERENCES loans(loan_id)"
+            )
+        # Leave pre-login records in the Admin workflow unless assigned explicitly.
+        loan_columns = connection.execute(
+            "PRAGMA table_info(loans)"
+        ).fetchall()
+        if not any(row[1] == "owner_account_id" for row in loan_columns):
+            connection.execute(
+                "ALTER TABLE loans ADD COLUMN owner_account_id "
+                "INTEGER REFERENCES accounts(account_id)"
+            )
+        if "owner_account_id" not in waitlist_column_names:
+            connection.execute(
+                "ALTER TABLE waitlist_requests ADD COLUMN owner_account_id "
+                "INTEGER REFERENCES accounts(account_id)"
             )
         connection.commit()

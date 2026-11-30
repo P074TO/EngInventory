@@ -20,6 +20,11 @@ from src.db import (
     list_items,
     return_item,
 )
+from src.loans_db import (
+    list_active_loans,
+    list_overdue_loans,
+    load_active_loan_list,
+)
 
 
 class StorageTests(unittest.TestCase):
@@ -131,3 +136,110 @@ class StorageTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row[:2], ("00123", "Good"))
         self.assertIsNotNone(row[2])
+
+    def test_overdue_loans_omit_closed_and_due_today_and_sort_ties(self):
+        today = date(2026, 11, 25)
+        item_id = add_item(self.db_path, replace(self.draft, quantity=7))
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            borrower_role="Student",
+            purpose="Lab",
+            due_date=date(2026, 11, 24),
+        )
+        later_id = borrow_item(self.db_path, draft)
+        first_tie = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 22))
+        )
+        closed_id = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 20))
+        )
+        second_tie = borrow_item(
+            self.db_path, replace(draft, due_date=date(2026, 11, 22))
+        )
+        borrow_item(self.db_path, replace(draft, due_date=today))
+        borrow_item(self.db_path, replace(draft, due_date=date(2026, 11, 26)))
+        invalid_id = borrow_item(self.db_path, draft)
+        return_item(self.db_path, closed_id, "Good")
+        # Older data may have manually edited dates in the SQLite file.
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "UPDATE loans SET due_date = ? WHERE loan_id = ?",
+                ("2026-02-31", invalid_id),
+            )
+            connection.commit()
+
+        overdue = list_overdue_loans(self.db_path, today)
+        self.assertEqual(
+            [row["loan_id"] for row in overdue],
+            [first_tie, second_tie, later_id],
+        )
+        self.assertEqual(overdue[0]["item_name"], "Multimeter")
+        self.assertEqual(overdue[0]["borrower_name"], "Example Borrower")
+        self.assertEqual(overdue[0]["due_date"], "2026-11-22")
+        self.assertEqual(overdue[0]["days_overdue"], 3)
+        self.assertEqual(
+            list_overdue_loans(self.db_path, date(2026, 11, 22)), []
+        )
+
+    def test_list_active_loans_filters_by_item_and_orders_by_due_date(
+        self,
+    ) -> None:
+        item_id = add_item(self.db_path, replace(self.draft, quantity=4))
+        other_item_id = add_item(
+            self.db_path, replace(self.draft, serial_no="DEMO-002")
+        )
+        draft = LoanDraft(
+            item_id=item_id,
+            borrower_id="00123",
+            borrower_name="Example Borrower",
+            purpose="Lab",
+            borrower_role="Student",
+            due_date=date(2026, 11, 30),
+        )
+
+        # Save the later due date first to distinguish order from insertion.
+        later_id = borrow_item(self.db_path, draft)
+        earlier = replace(draft, due_date=date(2026, 11, 28))
+        first_id = borrow_item(self.db_path, earlier)
+        second_id = borrow_item(self.db_path, earlier)
+        returned_id = borrow_item(self.db_path, earlier)
+        return_item(self.db_path, returned_id, "Good")
+        other_loan_id = borrow_item(
+            self.db_path, replace(earlier, item_id=other_item_id)
+        )
+
+        rows = list_active_loans(self.db_path, item_id)
+
+        self.assertEqual(
+            [row["loan_id"] for row in rows], [first_id, second_id, later_id]
+        )
+        self.assertEqual(rows[0]["borrower_id"], "00123")
+        self.assertEqual(rows[0]["borrower_name"], "Example Borrower")
+        self.assertEqual(rows[0]["due_date"], "2026-11-28")
+
+        active_loans = load_active_loan_list(self.db_path)
+        self.assertEqual(
+            [
+                (loan["item_id"], loan["loan_id"])
+                for loan in active_loans.traverse()
+            ],
+            [
+                (item_id, first_id),
+                (item_id, second_id),
+                (other_item_id, other_loan_id),
+                (item_id, later_id),
+            ],
+        )
+
+    def test_list_active_loans_returns_empty_for_an_item_without_loans(
+        self,
+    ) -> None:
+        item_id = add_item(self.db_path, self.draft)
+
+        self.assertEqual(list_active_loans(self.db_path, item_id), [])
+        self.assertEqual(list_active_loans(self.db_path, item_id + 1), [])
+        self.assertEqual(
+            list(load_active_loan_list(self.db_path).traverse()), []
+        )

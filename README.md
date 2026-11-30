@@ -1,50 +1,78 @@
 # EngInventory
 
-EngInventory is a solo school project for tracking equipment and tool loans in an engineering lab. The goal is a Windows desktop app that works offline and helps lab staff see what’s available, who borrowed an item, and when it’s due back.
+EngInventory is an offline desktop app for lending engineering lab equipment. It tracks equipment, photos, availability, loans, waitlists, and returns. The catalog uses custom data structures for live search and browsing. SQLite keeps the records between sessions.
 
-## Project status
+## Run from source
 
-Early development. The first milestone is to add one item through the desktop interface, close the app, and confirm the item is still there after reopening.
+Use Python 3.11. Run the commands from the repository root.
 
-## Planned features
+### With uv
 
-- Catalog equipment with specifications, a photo, condition, and storage location.
-- Browse by category and search by item name or ID.
-- Record loans and returns, manage a first-in, first-out waitlist, and flag overdue items.
-- Give administrators inventory controls and let borrowers view their own loans.
-- Export records to CSV and back up or restore local data.
-
-## Development setup
-
-The project uses Python 3.11 and [uv](https://docs.astral.sh/uv/). SQLite stores data locally, and PySide6 is the planned desktop toolkit.
-
-Once `pyproject.toml` and `uv.lock` are in the repo, run these commands from the project root:
-
-```bash
+```sh
 uv sync --locked
-uv run python --version
+uv run --locked python -m src.main
 ```
 
-The version check should print `Python 3.11.x`. Once the desktop entry point is available, launch the app with:
+### With Python and pip
 
-```bash
-uv run python -m src.main
+Create a virtual environment and install the dependencies from
+`requirements.txt`.
+
+**Windows (PowerShell)**
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m src.main
 ```
 
-## Data structures and testing
+**macOS or Linux**
 
-The assignment requires custom data structures and algorithms. Planned uses include a hash table for exact ID lookup, an AVL tree for sorted browsing, a trie for prefix search, and a queue for the waitlist.
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m src.main
+```
 
-Each required DSA module will have at least five unit-test assertions covering normal, boundary, and error cases. App checks will also verify that invalid inputs show a clear error and leave saved records unchanged.
+The first run asks you to create an Admin account. Admins can register Student and Faculty accounts under **Accounts → Register Borrower**. The running app needs no internet connection.
 
-Run the application smoke tests with:
+## Run the presentation demo
 
-```bash
+```sh
+uv run --locked python -m src.main --demo
+```
+
+With pip, append `--demo` to the launch command for your platform.
+
+The demo uses a separate `EngInventory-demo` data folder with 30 fictional catalog items, an overdue loan, a Ready reservation, and sample loan history. Edits to the demo persist between runs.
+
+| Role | Login name |
+| --- | --- |
+| Admin | `demo-admin` |
+| Student | `demo-student` |
+| Faculty | `demo-faculty` |
+
+All three example accounts use password `EngInventory demo only`. These public credentials are for the demo database only. The production database still uses your own accounts.
+
+## Optional tools
+
+- **Ready for Pickup** shows all uncollected reservations to Admins and each borrower's own reservations to that borrower.
+- **Inventory Statistics** shows Admins the ten most-borrowed items and the share of serviceable units currently on loan.
+- **Scan Item ID** accepts a numeric ID from a keyboard-mode scanner. Typing, pasting, and Enter work in the same dialog.
+- **Dark Mode** switches the app's appearance for the current session.
+
+## Tests and submission documents
+
+```sh
 uv run --locked python -m unittest discover -s tests
 ```
 
-The tests use temporary databases and run Qt without opening desktop windows.
+With pip, run `-m unittest discover -s tests` using the virtual environment's Python shown above. Tests use temporary databases and offscreen Qt.
 
-## Windows release
+- [Technical report](docs/enginventory-technical-report.pdf) and [complexity tables](docs/complexity.md)
+- [User manual](docs/enginventory-user-manual.pdf)
+- [Contribution matrix](docs/contributions.md) and [release evidence checklist](docs/release-evidence.md)
 
-Development takes place on macOS. The installer will be built and verified on Windows, with an offline launch tested in a clean Windows environment.
+## Windows release status
+
+The Windows release uses a PyInstaller folder bundle and an Inno Setup installer. Follow the [Windows build and release checklist](docs/release-evidence.md) for build commands, offline VM verification, and GitHub Release preparation.

@@ -46,5 +46,55 @@ CREATE TABLE IF NOT EXISTS loans (
   -- A loan stays active while returned_at is NULL.
   returned_at TEXT,
   return_condition TEXT
-    CHECK (return_condition IN('Good', 'Damaged', 'Lost'))
+    CHECK (return_condition IN('Good', 'Damaged', 'Lost')),
+  owner_account_id INTEGER REFERENCES accounts(account_id)
+);
+
+-- Request IDs preserve arrival order, even when timestamps are equal.
+CREATE TABLE IF NOT EXISTS waitlist_requests (
+  request_id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(item_id),
+  borrower_id TEXT NOT NULL
+    CHECK (length(trim(borrower_id)) > 0),
+  borrower_name TEXT NOT NULL
+    CHECK (length(trim(borrower_name)) > 0),
+  borrower_role TEXT NOT NULL
+    CHECK (borrower_role IN ('Faculty', 'Student')),
+  requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- A return ID marks this request Ready and reserves one unit.
+  promotion_loan_id INTEGER REFERENCES loans(loan_id),
+  -- Pickup converts the hold into this active loan.
+  pickup_loan_id INTEGER REFERENCES loans(loan_id),
+  owner_account_id INTEGER REFERENCES accounts(account_id)
+);
+
+CREATE INDEX IF NOT EXISTS waitlist_requests_by_item
+  ON waitlist_requests (item_id, request_id);
+
+-- Store local account identities and password verification data.
+CREATE TABLE IF NOT EXISTS accounts (
+  account_id INTEGER PRIMARY KEY,
+  login_name TEXT NOT NULL UNIQUE CHECK (length(trim(login_name)) > 0),
+  display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
+  role TEXT NOT NULL CHECK (role IN ('Admin', 'Student', 'Faculty')),
+  school_id TEXT COLLATE NOCASE UNIQUE,
+  password_salt BLOB NOT NULL
+    CHECK (typeof(password_salt) = 'blob' AND length(password_salt) = 16),
+  password_hash BLOB NOT NULL
+    CHECK (typeof(password_hash) = 'blob' AND length(password_hash) = 32),
+  password_iterations INTEGER NOT NULL
+    CHECK (typeof(password_iterations) = 'integer' AND password_iterations > 0),
+  CHECK (
+    (role = 'Admin' AND school_id IS NULL)
+    OR (role IN ('Student', 'Faculty') AND school_id IS NOT NULL
+        AND length(trim(school_id)) > 0)
+  )
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  event_id INTEGER PRIMARY KEY,
+  occurred_at TEXT NOT NULL DEFAULT (datetime('now')),
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  record_id INTEGER NOT NULL
 );
