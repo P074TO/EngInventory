@@ -4,7 +4,7 @@ Status as of November 26, 2026 (Philippine time). The source app and tests ran o
 
 | Evidence | What to capture |
 | --- | --- |
-| Build files | Save the PyInstaller folder-mode spec and Inno Setup script under `build/`. Include `schema.sql`, `demo_seed.sql`, and `demo_layout.json` as package data alongside the source modules. |
+| Build files | Save the PyInstaller folder-mode spec and Inno Setup script under `build/`. Include `schema.sql` and `demo_seed.sql` as package data alongside the source modules. |
 | Clean environment | Record the Windows edition and architecture. Start from a clean VM or snapshot with no Python, Git, or developer tools. Disable networking for the runtime check. |
 | Installation | Record the installer name and version, install directory in Program Files, Start Menu shortcut, and launch checkbox. Record any SmartScreen prompt observed. |
 | First run | Capture the locked initial catalog and Create Admin. Verify the database and runtime paths under `%LOCALAPPDATA%\EngInventory`. |

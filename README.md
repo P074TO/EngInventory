@@ -59,7 +59,6 @@ All three example accounts use password `EngInventory demo only`. These public c
 - **Ready for Pickup** shows all uncollected reservations to Admins and each borrower's own reservations to that borrower.
 - **Inventory Statistics** shows Admins the ten most-borrowed items and the share of serviceable units currently on loan.
 - **Scan Item ID** accepts a numeric ID from a keyboard-mode scanner. Typing, pasting, and Enter work in the same dialog.
-- **Storage Route** finds a path from the configured start to the selected item's rack. Add a verified `storage_layout.json` beside the real database. The demo uses a fictional map.
 - **Dark Mode** switches the app's appearance for the current session.
 
 ## Tests and submission documents

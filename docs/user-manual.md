@@ -61,7 +61,7 @@ Choose an active loan in the item details and select **Return**. Pick Good, Dama
 
 Use **Reports** as Admin to export current inventory or loan history. Select a target file. Loan history supports a Philippine-date range.
 
-Choose **Data → Create Backup** and save the ZIP. The archive bundles the database and referenced equipment photos. For restore, choose **Data → Restore Backup**, select the archive, and confirm the replacement. Reopen the session using credentials from the restored backup. Keep custom route layout files with your deployment records.
+Choose **Data → Create Backup** and save the ZIP. The archive bundles the database and referenced equipment photos. For restore, choose **Data → Restore Backup**, select the archive, and confirm the replacement. Reopen the session using credentials from the restored backup.
 
 ## Tools
 
@@ -70,7 +70,6 @@ Choose **Data → Create Backup** and save the ZIP. The archive bundles the data
 | Ready for Pickup | See prepared holds. Admin sees all, borrowers see their own. |
 | Inventory Statistics | Admin checks total loans per item and the current share of serviceable units out on loan. |
 | Scan Item ID | Focus the field, then scan a code using a keyboard-mode scanner. You can also type or paste the numeric ID and press Enter. |
-| Storage Route | Select the item and open the route. Demo mode shows a fictional lab map. Production uses the verified layout file. |
 | Dark Mode | Toggle the app’s dark palette for the session. |
 
 Use the QR sample below to rehearse. Its payload is **1**. Open the dialog, scan or type the value, and verify that Digital Multimeter is selected.
@@ -79,13 +78,7 @@ Use the QR sample below to rehearse. Its payload is **1**. Open the dialog, scan
 
 <!-- page -->
 
-# 04 · Configure a route and keep local data
-
-## Set up a real lab route
-
-Copy the structure of `src/demo_layout.json` into `storage_layout.json` in the live inventory data folder. Replace the fictional waypoints with the verified lab counter, reachable aisle junctions, and rack access points.
-
-Map each rack prefix to its access waypoint. For example, `Rack A / Shelf 2` and `Rack A / Shelf 3` can both use the mapping for `Rack A`. Give a separately accessed rack face its own waypoint. Walk each planned route before presenting it.
+# 04 · Keep local data and uninstall
 
 | Platform | Live data folder |
 | --- | --- |
@@ -103,4 +96,3 @@ Before removing the installed app, save a backup to a folder you can find later.
 
 - If the app says it is already open, return to the running app or close it before starting another session in the same data directory.
 - If a scan gives no result, check the printed payload and try the displayed catalog Item ID.
-- If a route cannot be found, check the storage label and confirm that it maps to an accessible waypoint.

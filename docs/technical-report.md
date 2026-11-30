@@ -8,7 +8,7 @@ EngInventory models the engineering lab as a local lending desk. Lab staff add e
 
 The central engineering problem is reconciling **availability** with **physical stock**. Three acquired units can correspond to an open loan, a unit reserved for pickup, and a damaged unit. The stock query combines these facts for the table, the item details pane, and the borrowing rule. Condition rows share an Item ID, so a physical change in stock remains tied to the catalog record and its history.
 
-This report explains the architecture, maps all nine required data structures and algorithms to operations, and reports measurements from a generated 5,000-item dataset. It also covers five bonus features and records the outstanding Windows verification. The separate 30-item demo is intended for narration and live operation. It supplies fixture accounts for all three roles.
+This report explains the architecture, maps all nine required data structures and algorithms to operations, and reports measurements from a generated 5,000-item dataset. It also covers four bonus features and records the outstanding Windows verification. The separate 30-item demo is intended for narration and live operation. It supplies fixture accounts for all three roles.
 
 | Section | Subject |
 | --- | --- |
@@ -40,7 +40,7 @@ The UI renders one catalog and a details pane. Its handlers call storage functio
 
 The app acquires a Qt file lock in the active data folder before initialization and keeps it until exit. The signed-out shell shows the catalog headers and an empty details pane. SQLite owns durable state. Cached search and display data are regenerated from database reads as the session changes.
 
-Catalog photo files receive the item ID and a short random suffix. The app recreates a missing thumbnail from its original image. The backup action snapshots SQLite and the referenced originals. Restore validates the archive and database, then stages photos before applying the snapshot. The app asks for a fresh sign-in after restoring account state. The lab map is a separate deployment file.
+Catalog photo files receive the item ID and a short random suffix. The app recreates a missing thumbnail from its original image. The backup action snapshots SQLite and the referenced originals. Restore validates the archive and database, then stages photos before applying the snapshot. The app asks for a fresh sign-in after restoring account state.
 
 <!-- page -->
 
@@ -101,9 +101,8 @@ Inventory CSV uses stable merge sort to order item names. Loan history is sorted
 | Linked list | Session active-loan records | Append O(1), remove and traverse O(n). | O(n) nodes. |
 | Merge sort | Stable report sorting | O(n log n). | O(n) auxiliary. |
 | Binary search | Report date limits | O(log n), exact and lower bound. | O(1) auxiliary. |
-| BFS (bonus) | Route by walkable connections | O(V + E). | O(V) auxiliary and O(V + E) graph. |
 
-Here n denotes entries. In an AVL range query, k counts returned matches. For the trie, L is name length, P is prefix length, b bounds a node’s children, d counts duplicates of one name, s counts matching subtree nodes, and k counts returned IDs. V and E count graph waypoints and walkable links.
+Here n denotes entries. In an AVL range query, k counts returned matches. For the trie, L is name length, P is prefix length, b bounds a node’s children, d counts duplicates of one name, s counts matching subtree nodes, and k counts returned IDs.
 
 The comparison-based bounds assume constant-time key comparisons. Hashing a string adds work proportional to its length. SQLite queries, thumbnail decoding, and drawing results are separate from these in-memory bounds. The app rebuilds its ordered indexes after a committed mutation.
 
@@ -117,21 +116,19 @@ Inventory Statistics ranks the ten most borrowed items by lifetime loan count. U
 
 Scan Item ID accepts keyboard-mode input, typing, or paste. The label carries a numeric Item ID, and Enter submits the form. The dialog stays open when the identifier is invalid or missing. Qt key events verified the app-side flow. Physical scanner acceptance still needs a device and instructor confirmation.
 
-Storage Route uses BFS with the custom queue to find the fewest walkable connections from a configured start. Shelves reached from the same spot share an access waypoint and retain their specific shelf labels. The sample graph is fictional. Deploying it requires checking real aisle connections, restrictions, and rack labels and supplying the verified JSON graph.
-
 | Demo feature | Example |
 | --- | --- |
 | Ready hold | Item 1, Digital Multimeter, reserved for Demo Student. |
 | Overdue alert | Item 2, Oscilloscope, due two days before seed creation. |
 | Statistics | Bench Power Supply has two returned loan records. |
-| Scan and route | Scan item 1 and route to Rack A access. |
+| Scan Item ID | Scan item 1 to select Digital Multimeter. |
 | Dark mode | Toggle the slate palette and restore the desktop appearance. |
 
 <!-- page -->
 
 # 07 · Testing and measured performance
 
-The final automated run passed **131 tests**. Cases cover collisions, AVL rotations, duplicate trie names, stable sort ties, role ownership, FIFO promotion, return reversal, backups, photos, scanner validation, and route mapping. A separate offscreen Qt walk-through signed in to the seeded database and exercised all five optional tools.
+The final automated run passed **128 tests**. Cases cover collisions, AVL rotations, duplicate trie names, stable sort ties, role ownership, FIFO promotion, return reversal, backups, photos, and scanner validation. A separate offscreen Qt walk-through signed in to the seeded database and exercised the four optional tools.
 
 On November 26, 2026, the benchmark ran on ARM64 macOS 27.0.1 with Python 3.11.18 and Qt 6.12.0. The catalog had **5,000 generated items**. Visible sign-in appeared after **214.3 ms**. Admin credential submission through a visible 5,000-row catalog took **217.9 ms**.
 
@@ -153,7 +150,7 @@ The forced-close harness killed a disposable process with an open SQLite write. 
 
 ## Windows deployment
 
-The source app resolves the Windows Local AppData folder for its SQLite database, images, thumbnails, backups, and logs. The brief requires Program Files for the executable and a Start Menu shortcut. The Windows release needs a PyInstaller folder build and a versioned Inno Setup installer. Bundle the SQL schema and both demo assets. Verify installation on a clean Windows VM without development tools, then exercise normal operation offline.
+The source app resolves the Windows Local AppData folder for its SQLite database, images, thumbnails, backups, and logs. The brief requires Program Files for the executable and a Start Menu shortcut. The Windows release needs a PyInstaller folder build and a versioned Inno Setup installer. Bundle the SQL schema and demo seed. Verify installation on a clean Windows VM without development tools, then exercise normal operation offline.
 
 | Verification | Status |
 | --- | --- |
@@ -161,7 +158,6 @@ The source app resolves the Windows Local AppData folder for its SQLite database
 | Generated 5,000-item timing and recovery | Passed on macOS with offscreen Qt. |
 | Windows build, installer, and clean-VM startup | Pending. |
 | Physical scanner on presentation machine | Pending. App-side keyboard input exercised. |
-| Storage map for the real lab | Pending onsite review. Sample graph exercised. |
 
 ## Design trade-offs
 
@@ -186,6 +182,5 @@ These interactive references illustrate the algorithms discussed in this report 
 | [VisuAlgo · Binary heap](https://visualgo.net/en/heap) | Watch the max-heap sift and reverse the priority comparison to explain the app’s min-heap. |
 | [VisuAlgo · Sorting](https://visualgo.net/en/sorting) | Select Merge and trace the merge of two ordered sublists. |
 | [David Galles, USF · Binary and linear search](https://www.cs.usfca.edu/~galles/visualization/Search.html) | Use the same target for both methods and compare the inspected slots. |
-| [VisuAlgo · BFS](https://visualgo.net/en/dfsbfs) | Draw a floor-plan graph and watch vertices visited in order of distance in connections. |
 
 VisuAlgo is an educational visualization project led by Steven Halim at the National University of Singapore. The trie and search demonstrations are from David Galles, Department of Computer Science, University of San Francisco. The links were checked November 26, 2026. The report’s architecture figure is original to this submission.

@@ -25,13 +25,10 @@ from .item_details import create_item_details_panel
 from .overdue_dialog import open_overdue_dialog
 from .register_dialog import open_register_dialog
 from .reports_menu import create_reports_button
-from .route_dialog import show_storage_route
 from .sign_in_dialog import open_sign_in_dialog
 
 
-def create_inventory_window(
-    db_path: Path, *, demo: bool = False
-) -> QtWidgets.QWidget:
+def create_inventory_window(db_path: Path) -> QtWidgets.QWidget:
     """Build the locked inventory window and load its catalog at sign-in.
 
     Building the AVL indexes takes O(n log n) time for bounded fields.
@@ -66,7 +63,6 @@ def create_inventory_window(
     pickup_board_action = tools_menu.addAction("Ready for Pickup…")
     statistics_action = tools_menu.addAction("Inventory Statistics…")
     scan_action = tools_menu.addAction("Scan Item ID…")
-    route_action = tools_menu.addAction("Storage Route…")
     dark_mode_action = tools_menu.addAction("Dark Mode")
     dark_mode_action.setCheckable(True)
     dark_mode_action.toggled.connect(make_theme_toggle())
@@ -167,7 +163,6 @@ def create_inventory_window(
         """Load current stock for the selected condition."""
         key = selected_stock_key() if active_account is not None else None
         delete_item_button.setEnabled(is_admin() and key is not None)
-        route_action.setEnabled(key is not None)
         if key is None:
             show_item(None, None)
         else:
@@ -552,16 +547,6 @@ def create_inventory_window(
         if table.rowCount():
             table.selectRow(0)
 
-    def open_route() -> None:
-        key = selected_stock_key()
-        if active_account is None or key is None:
-            return
-        item = items_by_id.get(str(key[0]))
-        if item is not None:
-            show_storage_route(
-                window, db_path, item["storage_location"], demo=demo
-            )
-
     def set_session(account: Account | None) -> None:
         """Replace session data and refresh the controls for this role."""
         nonlocal active_account, active_loans, return_history, scanned_item_id
@@ -615,7 +600,6 @@ def create_inventory_window(
     pickup_board_action.triggered.connect(show_pickup_board)
     statistics_action.triggered.connect(show_statistics)
     scan_action.triggered.connect(scan_item)
-    route_action.triggered.connect(open_route)
     undo_button.clicked.connect(undo_last_return)
     sign_out_button.clicked.connect(sign_out)
 
